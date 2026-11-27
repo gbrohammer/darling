@@ -31,6 +31,9 @@ CV_EXPORT const CFStringRef kCVPixelFormatComponentRange; // one of the ranges b
 CV_EXPORT const CFStringRef kCVPixelFormatContainsRGB; // CFBoolean
 CV_EXPORT const CFStringRef kCVPixelFormatContainsYCbCr; // CFBoolean
 CV_EXPORT const CFStringRef kCVPixelFormatContainsAlpha; // CFBoolean
+CV_EXPORT const CFStringRef kCVPixelFormatContainsGrayscale; // CFBoolean
+CV_EXPORT const CFStringRef kCVPixelFormatBitsPerComponent; // CFNumber
+CV_EXPORT const CFStringRef kCVPixelFormatBlockWidth; // CFNumber, pixels per block when more than one
 CV_EXPORT const CFStringRef kCVPixelFormatPlanes; // CFArray of plane dictionaries, for planar formats
 CV_EXPORT const CFStringRef kCVPixelFormatBitsPerBlock; // CFNumber
 CV_EXPORT const CFStringRef kCVPixelFormatHorizontalSubsampling; // CFNumber, when greater than 1

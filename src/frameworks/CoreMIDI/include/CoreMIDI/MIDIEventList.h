@@ -53,9 +53,10 @@ typedef struct MIDIEventList {
 // Prepares evtlist for adding events and returns its first packet.
 MIDIEventPacket *MIDIEventListInit(MIDIEventList *evtlist, MIDIProtocolID protocol);
 
-// Adds an event of wordCount words at time to the list, which has listSize bytes,
-// either to curPacket or in a new packet after it. Returns the packet the event went
-// into, or NULL if there is no room.
+// Adds an event of wordCount words at time to the list, which has listSize bytes:
+// to curPacket when it has the same time, else in a new packet after it. A packet
+// can hold more than the 64 words its array declares. Returns the packet the event
+// went into, or NULL if the list has no room.
 MIDIEventPacket *MIDIEventListAdd(MIDIEventList *evtlist, ByteCount listSize, MIDIEventPacket *curPacket,
 	MIDITimeStamp time, ByteCount wordCount, const UInt32 *words);
 

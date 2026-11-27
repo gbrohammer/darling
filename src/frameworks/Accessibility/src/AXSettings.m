@@ -23,12 +23,10 @@
 // the settings' defaults on macOS: animated images play, and the insertion point
 // blinks. Since the settings never change, the notifications are never posted.
 //
-// The notification names' string values are not documented; each is its
-// constant's name, the convention of Apple's notification names. To be confirmed
-// by logging the constants on a Mac before this goes upstream.
+// The notification names' string values as observed on macOS 27.2.1.
 
-NSNotificationName const AXAnimatedImagesEnabledDidChangeNotification = @"AXAnimatedImagesEnabledDidChangeNotification";
-NSNotificationName const AXPrefersNonBlinkingTextInsertionIndicatorDidChangeNotification = @"AXPrefersNonBlinkingTextInsertionIndicatorDidChangeNotification";
+NSNotificationName const AXAnimatedImagesEnabledDidChangeNotification = @"com.apple.accessibility.reduce.motion.autoplay.animated.images.status";
+NSNotificationName const AXPrefersNonBlinkingTextInsertionIndicatorDidChangeNotification = @"com.apple.accessibility.non.blinking.cursor.status";
 
 BOOL AXAnimatedImagesEnabled(void)
 {

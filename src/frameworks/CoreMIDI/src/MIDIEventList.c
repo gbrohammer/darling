@@ -21,9 +21,6 @@
 #include <stddef.h>
 #include <string.h>
 
-// The number of words a packet can hold (the size of its words array).
-#define MAX_PACKET_WORDS (sizeof(((MIDIEventPacket *) 0)->words) / sizeof(UInt32))
-
 MIDIEventPacket *MIDIEventListInit(MIDIEventList *evtlist, MIDIProtocolID protocol)
 {
 	if (evtlist == NULL)
@@ -42,14 +39,18 @@ static size_t packetSize(size_t wordCount)
 MIDIEventPacket *MIDIEventListAdd(MIDIEventList *evtlist, ByteCount listSize, MIDIEventPacket *curPacket,
 	MIDITimeStamp time, ByteCount wordCount, const UInt32 *words)
 {
-	if (evtlist == NULL || curPacket == NULL || (wordCount > 0 && words == NULL) || wordCount > MAX_PACKET_WORDS)
+	if (evtlist == NULL || curPacket == NULL || (wordCount > 0 && words == NULL))
 		return NULL;
+	// An event of no words changes nothing: the current packet stays as it is (observed
+	// on macOS 27.2.1, also when the list is empty).
+	if (wordCount == 0)
+		return curPacket;
 	char *start = (char *) evtlist;
 	char *end = start + listSize;
 
-	// An event at the time of the current packet joins it while the packet has room.
-	if (evtlist->numPackets > 0 && curPacket->timeStamp == time &&
-		curPacket->wordCount + wordCount <= MAX_PACKET_WORDS) {
+	// An event at the time of the current packet joins it. A packet is not limited to the 64
+	// words of its declared array, only by the size of the list (observed on macOS 27.2.1).
+	if (evtlist->numPackets > 0 && curPacket->timeStamp == time) {
 		char *packetEnd = (char *) curPacket + packetSize(curPacket->wordCount + wordCount);
 		if (packetEnd <= end) {
 			memcpy(&curPacket->words[curPacket->wordCount], words, wordCount * sizeof(UInt32));

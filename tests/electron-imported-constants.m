@@ -8,7 +8,8 @@
 //   Web Authentication strings they stand for (UserVerificationRequirement,
 //   AttestationConveyancePreference): https://www.w3.org/TR/webauthn-3/
 // - the NSAccessibility search keys are the strings WebKit's
-//   CocoaAccessibilityConstants.h uses for the same keys;
+//   CocoaAccessibilityConstants.h uses for the same keys, as observed on
+//   macOS 27.2.1 (AXDirectionPrevious included);
 // - NSUserActivity bound through CoreServices (where the SDK puts it) is the
 //   class Foundation implements, not a second class.
 
@@ -38,7 +39,11 @@ int main(void)
 		};
 		for (size_t i = 0; i < sizeof vt / sizeof vt[0]; i++)
 			CHECK(vt[i] != NULL && CFStringGetLength(vt[i]) > 0);
-		CHECK(!CFEqual(kVTHDRMetadataInsertionMode_None, kVTHDRMetadataInsertionMode_Auto));
+		// values observed on macOS 27.2.1
+		CHECK(CFEqual(kVTHDRMetadataInsertionMode_None, CFSTR("HDRMetadataInsertionMode_None")));
+		CHECK(CFEqual(kVTHDRMetadataInsertionMode_Auto, CFSTR("HDRMetadataInsertionMode_Auto")));
+		CHECK(CFEqual(kVTCompressionPropertyKey_ReferenceBufferCount, CFSTR("ReferenceBufferCount")));
+		CHECK([ASAuthorizationErrorDomain isEqualToString:@"com.apple.AuthenticationServices.AuthorizationError"]);
 
 		CHECK(MPNowPlayingInfoPropertyCurrentPlaybackDate.length > 0);
 
@@ -57,8 +62,7 @@ int main(void)
 		CHECK([NSAccessibilitySearchResultsLimitKey isEqualToString:@"AXResultsLimit"]);
 		CHECK([NSAccessibilitySearchTextKey isEqualToString:@"AXSearchText"]);
 		CHECK([NSAccessibilitySearchDirectionNext isEqualToString:@"AXDirectionNext"]);
-		CHECK(NSAccessibilitySearchDirectionPrevious.length > 0 &&
-			![NSAccessibilitySearchDirectionPrevious isEqualToString:NSAccessibilitySearchDirectionNext]);
+		CHECK([NSAccessibilitySearchDirectionPrevious isEqualToString:@"AXDirectionPrevious"]);
 
 		void *coreServices = dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_NOW);
 		CHECK(coreServices != NULL);

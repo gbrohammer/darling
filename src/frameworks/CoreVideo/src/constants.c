@@ -73,13 +73,15 @@ const CFStringRef kCVImageBufferCleanApertureHeightKey = CFSTR("Height");
 const CFStringRef kCVImageBufferCleanApertureHorizontalOffsetKey = CFSTR("HorizontalOffset");
 const CFStringRef kCVImageBufferCleanApertureVerticalOffsetKey = CFSTR("VerticalOffset");
 
-// The string values of the pixel format description keys are not documented; these follow
-// the constants' names and are to be confirmed by printing the constants on macOS.
+// The string values of the pixel format description keys, as observed on macOS 27.2.1.
 const CFStringRef kCVPixelFormatConstant = CFSTR("PixelFormat");
 const CFStringRef kCVPixelFormatComponentRange = CFSTR("ComponentRange");
 const CFStringRef kCVPixelFormatContainsRGB = CFSTR("ContainsRGB");
 const CFStringRef kCVPixelFormatContainsYCbCr = CFSTR("ContainsYCbCr");
 const CFStringRef kCVPixelFormatContainsAlpha = CFSTR("ContainsAlpha");
+const CFStringRef kCVPixelFormatContainsGrayscale = CFSTR("ContainsGrayscale");
+const CFStringRef kCVPixelFormatBitsPerComponent = CFSTR("BitsPerComponent");
+const CFStringRef kCVPixelFormatBlockWidth = CFSTR("BlockWidth");
 const CFStringRef kCVPixelFormatPlanes = CFSTR("Planes");
 const CFStringRef kCVPixelFormatBitsPerBlock = CFSTR("BitsPerBlock");
 const CFStringRef kCVPixelFormatHorizontalSubsampling = CFSTR("HorizontalSubsampling");

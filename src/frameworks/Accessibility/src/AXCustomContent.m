@@ -88,11 +88,10 @@ static NSString *const importanceKey = @"importance";
 	return _attributedValue;
 }
 
+// A copy is the object itself, as on macOS 27.2.1.
 - (id)copyWithZone:(NSZone *)zone
 {
-	AXCustomContent *copy = [[[self class] allocWithZone:zone] initWithAttributedLabel:_attributedLabel attributedValue:_attributedValue];
-	copy->_importance = _importance;
-	return copy;
+	return [self retain];
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder

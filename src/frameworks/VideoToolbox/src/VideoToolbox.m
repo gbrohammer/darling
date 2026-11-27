@@ -44,8 +44,8 @@ const CFStringRef kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEnc
 const CFStringRef kVTPixelTransferPropertyKey_RealTime = CFSTR("RealTime");
 const CFStringRef kVTCompressionPropertyKey_ContentLightLevelInfo = CFSTR("ContentLightLevelInfo");
 const CFStringRef kVTCompressionPropertyKey_HDRMetadataInsertionMode = CFSTR("HDRMetadataInsertionMode");
-const CFStringRef kVTHDRMetadataInsertionMode_None = CFSTR("None");
-const CFStringRef kVTHDRMetadataInsertionMode_Auto = CFSTR("Auto");
+const CFStringRef kVTHDRMetadataInsertionMode_None = CFSTR("HDRMetadataInsertionMode_None");
+const CFStringRef kVTHDRMetadataInsertionMode_Auto = CFSTR("HDRMetadataInsertionMode_Auto");
 const CFStringRef kVTCompressionPropertyKey_OutputBitDepth = CFSTR("OutputBitDepth");
 const CFStringRef kVTCompressionPropertyKey_PixelTransferProperties = CFSTR("PixelTransferProperties");
 const CFStringRef kVTCompressionPropertyKey_ReferenceBufferCount = CFSTR("ReferenceBufferCount");

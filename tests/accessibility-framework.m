@@ -30,7 +30,11 @@ int main(void)
 
 		content.importance = AXCustomContentImportanceHigh;
 		AXCustomContent *copy = [[content copy] autorelease];
-		CHECK(copy != content && [copy isEqual:content] && copy.importance == AXCustomContentImportanceHigh);
+		// a copy is the object itself, as on macOS 27.2.1
+		CHECK(copy == content && copy.importance == AXCustomContentImportanceHigh);
+		AXCustomContent *same = [AXCustomContent customContentWithLabel:@"Description" value:@"A red button"];
+		same.importance = AXCustomContentImportanceHigh;
+		CHECK([same isEqual:content]);
 
 		NSAttributedString *label = [[[NSAttributedString alloc] initWithString:@"L"] autorelease];
 		NSAttributedString *value = [[[NSAttributedString alloc] initWithString:@"V"] autorelease];
@@ -47,8 +51,11 @@ int main(void)
 
 		CHECK(AXAnimatedImagesEnabled());
 		CHECK(!AXPrefersNonBlinkingTextInsertionIndicator());
-		CHECK(AXAnimatedImagesEnabledDidChangeNotification != nil);
-		CHECK(AXPrefersNonBlinkingTextInsertionIndicatorDidChangeNotification != nil);
+		// the notification names as observed on macOS 27.2.1
+		CHECK([AXAnimatedImagesEnabledDidChangeNotification
+			isEqualToString:@"com.apple.accessibility.reduce.motion.autoplay.animated.images.status"]);
+		CHECK([AXPrefersNonBlinkingTextInsertionIndicatorDidChangeNotification
+			isEqualToString:@"com.apple.accessibility.non.blinking.cursor.status"]);
 	}
 	printf(failures ? "FAILED\n" : "PASSED\n");
 	return failures != 0;
