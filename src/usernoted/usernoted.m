@@ -17,6 +17,7 @@ You should have received a copy of the GNU General Public License
 along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <dlfcn.h>
 #import <Foundation/Foundation.h>
 #include <xpc/xpc.h>
 #include <dispatch/dispatch.h>
@@ -354,6 +355,85 @@ static NSString* sound_for_record(UNRecord* r, BOOL* is_file)
 	return @DEFAULT_SOUND_NAME;
 }
 
+/*
+ * libcanberra, the client of the XDG sound theme that desktop notification servers play their sounds with,
+ * through Darling's wrapper of the host library (src/native). Loaded on first use; NULL when it is missing.
+ */
+typedef struct ca_context ca_context;
+typedef struct ca_proplist ca_proplist;
+static struct
+{
+	int (*context_create)(ca_context**);
+	int (*proplist_create)(ca_proplist**);
+	int (*proplist_sets)(ca_proplist*, const char*, const char*);
+	int (*proplist_destroy)(ca_proplist*);
+	int (*context_play_full)(ca_context*, uint32_t, ca_proplist*, void (*)(ca_context*, uint32_t, int, void*), void*);
+	const char* (*strerror)(int);
+	ca_context* context;
+} s_canberra;
+
+static BOOL load_canberra(void)
+{
+	static int loaded; /* 0 not tried, 1 loaded, -1 failed; daemon queue only */
+	if (loaded)
+		return loaded > 0;
+	loaded = -1;
+	void* lib = dlopen("/usr/lib/native/libcanberra.dylib", RTLD_NOW | RTLD_LOCAL);
+	int (*available)(void) = lib ? dlsym(lib, "darling_canberra_available") : NULL;
+	if (available == NULL || !available())
+	{
+		NSLog(@"usernoted: the host's libcanberra is not available; sounds of notifications that are not shown are not played");
+		return NO;
+	}
+	s_canberra.context_create = dlsym(lib, "ca_context_create");
+	s_canberra.proplist_create = dlsym(lib, "ca_proplist_create");
+	s_canberra.proplist_sets = dlsym(lib, "ca_proplist_sets");
+	s_canberra.proplist_destroy = dlsym(lib, "ca_proplist_destroy");
+	s_canberra.context_play_full = dlsym(lib, "ca_context_play_full");
+	s_canberra.strerror = dlsym(lib, "ca_strerror");
+	if (!s_canberra.context_create || !s_canberra.proplist_create || !s_canberra.proplist_sets ||
+		!s_canberra.proplist_destroy || !s_canberra.context_play_full || !s_canberra.strerror)
+		return NO;
+	int error = s_canberra.context_create(&s_canberra.context);
+	if (error != 0)
+	{
+		NSLog(@"usernoted: cannot create a libcanberra context: %s", s_canberra.strerror(error));
+		return NO;
+	}
+	loaded = 1;
+	return YES;
+}
+
+static NSString* sound_for_record(UNRecord* r, BOOL* is_file);
+static NSString* app_name_for_record(UNRecord* r);
+
+/*
+ * An app in the foreground answered that a notification is to be heard but not shown (the sound option
+ * without banner, list or alert): on macOS the notification server plays the sound alone. The desktop
+ * notification protocol has no notification without a popup, so the sound is played as the servers play
+ * theirs, through libcanberra.
+ */
+static void play_record_sound(UNRecord* r)
+{
+	if (r.soundFile == nil || !load_canberra())
+		return;
+	BOOL is_file = NO;
+	NSString* sound = sound_for_record(r, &is_file);
+	ca_proplist* props = NULL;
+	if (s_canberra.proplist_create(&props) != 0)
+		return;
+	s_canberra.proplist_sets(props, is_file ? "media.filename" : "event.id", [sound UTF8String]);
+	s_canberra.proplist_sets(props, "media.role", "event");
+	s_canberra.proplist_sets(props, "event.description", "Notification");
+	s_canberra.proplist_sets(props, "application.name", [app_name_for_record(r) UTF8String]);
+	if (r.bundleID)
+		s_canberra.proplist_sets(props, "application.id", [r.bundleID UTF8String]);
+	int error = s_canberra.context_play_full(s_canberra.context, 0, props, NULL, NULL);
+	s_canberra.proplist_destroy(props);
+	if (error != 0)
+		NSLog(@"usernoted: cannot play the sound %@ of %@: %s", sound, r.bundleID, s_canberra.strerror(error));
+}
+
 static void show_record_on_desktop(UNRecord* r, BOOL with_sound)
 {
 	BOOL sound_is_file = NO;
@@ -477,7 +557,11 @@ static void post_record_to_desktop(UNRecord* r)
 		{
 			show_record_on_desktop(r, (options & UN_PRESENT_SOUND) != 0);
 		}
-		/* else: the app asked for nothing to be shown, so the notification is not delivered */
+		else if (options & UN_PRESENT_SOUND)
+		{
+			play_record_sound(r);
+		}
+		/* else: the app asked for nothing to be shown or heard, so the notification is not delivered */
 	});
 	xpc_release(request);
 

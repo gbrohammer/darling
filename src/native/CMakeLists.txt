@@ -13,6 +13,15 @@ if (COMPONENT_cli OR COMPONENT_dev_gui_common OR COMPONENT_iokitd)
 	# Big-number arithmetic (the Diffie-Hellman exchange of the Secret Service session
 	# that libaks uses for the keychain's key); Darling's corecrypto has no bignums.
 	wrap_elf(gmp libgmp.so.10)
+	# Event sounds (XDG sound theme) through the desktop's sound server: usernoted plays the sound of a
+	# notification that the app in the foreground wants heard but not shown. Optional, on the build host
+	# and at run time (darling_canberra_available()).
+	find_library(CANBERRA_LIBRARY NAMES libcanberra.so.0 canberra)
+	if (CANBERRA_LIBRARY)
+		wrap_elf(canberra ${CANBERRA_LIBRARY} OPTIONAL darling_canberra_available)
+	else()
+		message(STATUS "native: skipping the libcanberra wrapper (libcanberra not found)")
+	endif()
 endif()
 
 if (COMPONENT_gui)
