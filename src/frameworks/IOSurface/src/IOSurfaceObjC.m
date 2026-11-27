@@ -28,6 +28,7 @@
 #include <fcntl.h>
 #include <os/log.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -108,6 +109,9 @@ typedef struct
 	_Atomic int32_t localUseCount;
 	size_t allocSize;
 	NSMutableDictionary* attachments;
+	// The generation of the shared values (see "Values") that attachments holds, or UINT32_MAX before the
+	// first read.
+	uint32_t valuesGeneration;
 	// Allocated in this process because IOSurfaceRoot could not create the
 	// surface, or received from another process. The planes live in the
 	// shared memory object (fd >= 0) or, if that could not be created, in an
@@ -147,6 +151,7 @@ static void initState(ImplData* idata)
 {
 	idata->localUseCount = 0;
 	idata->attachments = [[NSMutableDictionary alloc] init];
+	idata->valuesGeneration = UINT32_MAX;
 	idata->fd = -1;
 	idata->mapping = NULL;
 	idata->mappingSize = 0;
@@ -1580,20 +1585,137 @@ static void recordIdentity(ImplData* idata)
 	return ((ImplData*) _impl)->allocSize;
 }
 
-// Attachments are values that belong to the surface object; the surface
-// itself does not interpret them.
+// Values ("attachments") belong to the surface, not to one IOSurface object: on macOS a value set through one
+// handle is seen through every other, also one looked up from a Mach port before or after it was set, and in
+// other processes (macOS 27.2.1; tests/src/iosurface_values_shared.c). Microsoft Teams' video engine tags the
+// frames it sends its renderer this way. A surface in shared memory keeps them in the unused part of the page
+// that holds its header, as a binary property list behind a cross-process spinlock; each object keeps the
+// last version it read in attachments. A surface without shared memory, or values that are not a property
+// list or do not fit, keep them in the object only.
+
+#define VALUES_OFFSET 512
+
+struct SharedValues
+{
+	_Atomic uint32_t lock;
+	_Atomic uint32_t generation;
+	uint32_t length;
+	uint32_t reserved;
+	uint8_t bytes[];
+};
+
+_Static_assert(sizeof(struct SharedHeader) <= VALUES_OFFSET, "values follow the shared header");
+
+static struct SharedValues* sharedValues(ImplData* data, size_t* capacity)
+{
+	if (!data->userSpace || data->mapping == NULL || data->shared == NULL
+	    || (void*) data->shared != data->mapping || data->dataOffset < VALUES_OFFSET + sizeof(struct SharedValues) + 256)
+		return NULL;
+	*capacity = data->dataOffset - VALUES_OFFSET - sizeof(struct SharedValues);
+	return (struct SharedValues*)((char*) data->mapping + VALUES_OFFSET);
+}
+
+static void valuesLock(struct SharedValues* values)
+{
+	uint32_t expected = 0;
+	while (!atomic_compare_exchange_weak(&values->lock, &expected, 1))
+	{
+		expected = 0;
+		sched_yield();
+	}
+}
+
+static void valuesUnlock(struct SharedValues* values)
+{
+	atomic_store(&values->lock, 0);
+}
+
+// With the lock held: the object's copy brought up to the shared values.
+static void valuesRefreshLocked(ImplData* data, struct SharedValues* values)
+{
+	uint32_t generation = atomic_load(&values->generation);
+	if (generation == data->valuesGeneration)
+		return;
+	[data->attachments removeAllObjects];
+	if (values->length > 0)
+	{
+		NSData* bytes = [NSData dataWithBytesNoCopy: values->bytes length: values->length freeWhenDone: NO];
+		id dict = [NSPropertyListSerialization propertyListWithData: bytes options: NSPropertyListImmutable format: NULL error: NULL];
+		if ([dict isKindOfClass: [NSDictionary class]])
+			[data->attachments addEntriesFromDictionary: dict];
+	}
+	data->valuesGeneration = generation;
+}
+
+// Applies change to the values: in shared memory when the surface has it and the result fits, else in the
+// object.
+static void valuesChange(IOSurface* surface, ImplData* data, void (^change)(NSMutableDictionary*))
+{
+	size_t capacity = 0;
+	struct SharedValues* values = sharedValues(data, &capacity);
+	@synchronized(surface)
+	{
+		if (values == NULL)
+		{
+			change(data->attachments);
+			return;
+		}
+		valuesLock(values);
+		valuesRefreshLocked(data, values);
+		NSMutableDictionary* updated = [data->attachments mutableCopy];
+		change(updated);
+		NSData* bytes = [updated count] ? [NSPropertyListSerialization dataWithPropertyList: updated
+		                                     format: NSPropertyListBinaryFormat_v1_0 options: 0 error: NULL] : [NSData data];
+		if (bytes != nil && [bytes length] <= capacity)
+		{
+			memcpy(values->bytes, [bytes bytes], [bytes length]);
+			values->length = (uint32_t) [bytes length];
+			atomic_fetch_add(&values->generation, 1);
+			valuesRefreshLocked(data, values);
+		}
+		else
+		{
+			static dispatch_once_t once;
+			dispatch_once(&once, ^{
+				os_log(OS_LOG_DEFAULT, "IOSurface: values that are not a property list or exceed %zu bytes are kept "
+				       "in the IOSurface object only", capacity);
+			});
+			[data->attachments setDictionary: updated];
+		}
+		valuesUnlock(values);
+		[updated release];
+	}
+}
+
+// A retained copy of the values, brought up to date.
+static NSDictionary* valuesCopy(IOSurface* surface, ImplData* data)
+{
+	size_t capacity = 0;
+	struct SharedValues* values = sharedValues(data, &capacity);
+	NSDictionary* copy;
+	@synchronized(surface)
+	{
+		if (values != NULL)
+		{
+			valuesLock(values);
+			valuesRefreshLocked(data, values);
+			valuesUnlock(values);
+		}
+		copy = [data->attachments copy];
+	}
+	return copy;
+}
+
 - (void)setAttachment:(id)anObject forKey:(NSString *)key
 {
 	if (!key)
 		return;
-	ImplData* data = (ImplData*) _impl;
-	@synchronized(self)
-	{
+	valuesChange(self, (ImplData*) _impl, ^(NSMutableDictionary* dict) {
 		if (anObject)
-			[data->attachments setObject: anObject forKey: key];
+			[dict setObject: anObject forKey: key];
 		else
-			[data->attachments removeObjectForKey: key];
-	}
+			[dict removeObjectForKey: key];
+	});
 }
 
 // Returns a retained value, for IOSurfaceCopyValue, which may be called
@@ -1602,12 +1724,9 @@ static void recordIdentity(ImplData* idata)
 {
 	if (!key)
 		return nil;
-	ImplData* data = (ImplData*) _impl;
-	id value;
-	@synchronized(self)
-	{
-		value = [[data->attachments objectForKey: key] retain];
-	}
+	NSDictionary* all = valuesCopy(self, (ImplData*) _impl);
+	id value = [[all objectForKey: key] retain];
+	[all release];
 	return value;
 }
 
@@ -1620,31 +1739,23 @@ static void recordIdentity(ImplData* idata)
 {
 	if (!key)
 		return;
-	ImplData* data = (ImplData*) _impl;
-	@synchronized(self)
-	{
-		[data->attachments removeObjectForKey: key];
-	}
+	valuesChange(self, (ImplData*) _impl, ^(NSMutableDictionary* dict) {
+		[dict removeObjectForKey: key];
+	});
 }
 
 - (void)setAllAttachments:(NSDictionary<NSString *, id> *)dict
 {
-	ImplData* data = (ImplData*) _impl;
-	@synchronized(self)
-	{
-		[data->attachments addEntriesFromDictionary: dict];
-	}
+	if (!dict)
+		return;
+	valuesChange(self, (ImplData*) _impl, ^(NSMutableDictionary* values) {
+		[values addEntriesFromDictionary: dict];
+	});
 }
 
 - (NSDictionary<NSString *, id> *)_copyAllAttachments
 {
-	ImplData* data = (ImplData*) _impl;
-	NSDictionary* copy;
-	@synchronized(self)
-	{
-		copy = [data->attachments copy];
-	}
-	return copy;
+	return valuesCopy(self, (ImplData*) _impl);
 }
 
 - (nullable NSDictionary<NSString *, id> *)allAttachments
@@ -1654,11 +1765,9 @@ static void recordIdentity(ImplData* idata)
 
 - (void)removeAllAttachments
 {
-	ImplData* data = (ImplData*) _impl;
-	@synchronized(self)
-	{
-		[data->attachments removeAllObjects];
-	}
+	valuesChange(self, (ImplData*) _impl, ^(NSMutableDictionary* dict) {
+		[dict removeAllObjects];
+	});
 }
 
 - (void)incrementUseCount
