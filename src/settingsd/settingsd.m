@@ -243,6 +243,23 @@ static void read_fallback_configs(int *out_has_dark, int *out_dark,
     }
 }
 
+// Where the appearance goes: the preferences of all users of this prefix (/Library/Preferences), which
+// every application's search list includes after the user's own domains (CFApplicationPreferences.c, as
+// on macOS). settingsd is a launch daemon, so "the current user" would be root, whose preferences no
+// application reads; and a prefix belongs to the one host user whose desktop is mirrored. A value the
+// user sets in their own domain (System Preferences) still wins.
+#define APPEARANCE_USER kCFPreferencesAnyUser
+#define APPEARANCE_HOST kCFPreferencesAnyHost
+
+// Whether the stored value differs from the wanted one (NULL: absent).
+static BOOL appearance_value_differs(CFStringRef key, CFStringRef domain, CFPropertyListRef wanted) {
+    CFPropertyListRef current = CFPreferencesCopyValue(key, domain, APPEARANCE_USER, APPEARANCE_HOST);
+    BOOL differs = (current == NULL) != (wanted == NULL) || (current != NULL && !CFEqual(current, wanted));
+    if (current != NULL)
+        CFRelease(current);
+    return differs;
+}
+
 static void apply_appearance_settings(int has_dark, int dark,
                                       int has_contrast, int contrast,
                                       int has_accent, double r, double g, double b) {
@@ -253,42 +270,25 @@ static void apply_appearance_settings(int has_dark, int dark,
 
     BOOL styleChanged = NO, contrastChanged = NO, colorsChanged = NO;
 
-    // 1. Color scheme (AppleInterfaceStyle in global preferences)
+    // 1. Color scheme (AppleInterfaceStyle in global preferences: "Dark", absent for light)
     if (has_dark) {
-        NSString *hostStyle = dark ? @"Dark" : @"Light";
-        CFPropertyListRef lastStyleRef = CFPreferencesCopyAppValue(CFSTR("LastAppliedInterfaceStyle"), SETTINGSD_DOMAIN);
-        NSString *lastStyle = lastStyleRef ? (__bridge NSString *)lastStyleRef : nil;
-
-        if (![hostStyle isEqualToString:lastStyle]) {
-            if (dark) {
-                CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), CFSTR("Dark"),
-                                      kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-                styleChanged = YES;
-            } else {
-                if ([lastStyle isEqualToString:@"Dark"]) {
-                    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), NULL,
-                                          kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-                    styleChanged = YES;
-                }
-            }
-            CFPreferencesSetAppValue(CFSTR("LastAppliedInterfaceStyle"), (__bridge CFStringRef)hostStyle, SETTINGSD_DOMAIN);
+        CFStringRef wanted = dark ? CFSTR("Dark") : NULL;
+        if (appearance_value_differs(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication, wanted)) {
+            CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), wanted,
+                                  kCFPreferencesAnyApplication, APPEARANCE_USER, APPEARANCE_HOST);
+            styleChanged = YES;
         }
-        if (lastStyleRef) CFRelease(lastStyleRef);
     }
 
     // 2. High contrast (increaseContrast in com.apple.universalaccess)
     if (has_contrast) {
-        CFPropertyListRef lastContrastRef = CFPreferencesCopyAppValue(CFSTR("LastAppliedContrast"), SETTINGSD_DOMAIN);
-        int lastContrast = lastContrastRef ? [(__bridge id)lastContrastRef intValue] : -1;
-
-        if (lastContrast != contrast) {
-            CFPreferencesSetValue(CFSTR("increaseContrast"), contrast ? kCFBooleanTrue : kCFBooleanFalse,
-                                  UNIVERSAL_ACCESS_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-            CFPreferencesSynchronize(UNIVERSAL_ACCESS_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-            CFPreferencesSetAppValue(CFSTR("LastAppliedContrast"), (CFPropertyListRef)@(contrast), SETTINGSD_DOMAIN);
+        CFBooleanRef wanted = contrast ? kCFBooleanTrue : kCFBooleanFalse;
+        if (appearance_value_differs(CFSTR("increaseContrast"), UNIVERSAL_ACCESS_DOMAIN, wanted)) {
+            CFPreferencesSetValue(CFSTR("increaseContrast"), wanted,
+                                  UNIVERSAL_ACCESS_DOMAIN, APPEARANCE_USER, APPEARANCE_HOST);
+            CFPreferencesSynchronize(UNIVERSAL_ACCESS_DOMAIN, APPEARANCE_USER, APPEARANCE_HOST);
             contrastChanged = YES;
         }
-        if (lastContrastRef) CFRelease(lastContrastRef);
     }
 
     // 3. Accent and Highlight color (AppleAccentColor and AppleHighlightColor in global preferences)
@@ -296,24 +296,21 @@ static void apply_appearance_settings(int has_dark, int dark,
         const char *highlightStr = NULL;
         const char *accentName = NULL;
         int accentCode = find_closest_accent(r, g, b, &highlightStr, &accentName);
+        CFNumberRef accent = (__bridge CFNumberRef) @(accentCode);
+        CFStringRef highlight = (__bridge CFStringRef) [NSString stringWithUTF8String: highlightStr];
 
-        CFPropertyListRef lastAccentRef = CFPreferencesCopyAppValue(CFSTR("LastAppliedAccentCode"), SETTINGSD_DOMAIN);
-        int lastAccent = lastAccentRef ? [(__bridge id)lastAccentRef intValue] : -999;
-
-        if (lastAccent != accentCode) {
-            CFPreferencesSetValue(CFSTR("AppleAccentColor"), (CFPropertyListRef)@(accentCode),
-                                  kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-            CFPreferencesSetValue(CFSTR("AppleHighlightColor"), (CFPropertyListRef)[NSString stringWithUTF8String:highlightStr],
-                                  kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-            CFPreferencesSetAppValue(CFSTR("LastAppliedAccentCode"), (CFPropertyListRef)@(accentCode), SETTINGSD_DOMAIN);
+        if (appearance_value_differs(CFSTR("AppleAccentColor"), kCFPreferencesAnyApplication, accent) ||
+            appearance_value_differs(CFSTR("AppleHighlightColor"), kCFPreferencesAnyApplication, highlight)) {
+            CFPreferencesSetValue(CFSTR("AppleAccentColor"), accent,
+                                  kCFPreferencesAnyApplication, APPEARANCE_USER, APPEARANCE_HOST);
+            CFPreferencesSetValue(CFSTR("AppleHighlightColor"), highlight,
+                                  kCFPreferencesAnyApplication, APPEARANCE_USER, APPEARANCE_HOST);
             colorsChanged = YES;
         }
-        if (lastAccentRef) CFRelease(lastAccentRef);
     }
 
     if (styleChanged || contrastChanged || colorsChanged) {
-        CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        CFPreferencesAppSynchronize(SETTINGSD_DOMAIN);
+        CFPreferencesSynchronize(kCFPreferencesAnyApplication, APPEARANCE_USER, APPEARANCE_HOST);
 
         // QUIRK: a change of the interface style is announced as AppleInterfaceThemeChangedNotification and a change
         // of the accent or highlight colour as AppleColorPreferencesChangedNotification, both through the

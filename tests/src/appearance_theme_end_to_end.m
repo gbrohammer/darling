@@ -272,13 +272,20 @@ int main(int argc, char *argv[]) {
                                   SETTINGSD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
             CFPreferencesSynchronize(SETTINGSD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 
+            // Start from no style in the all-users domain (the running settingsd puts it back later)
+            CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), NULL, kCFPreferencesAnyApplication,
+                                  kCFPreferencesAnyUser, kCFPreferencesAnyHost);
+            CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
+
             // Run settingsd --sync-once with FollowHostAppearance disabled
             system("/usr/libexec/settingsd --sync-once");
 
             // Verify settingsd did NOT overwrite AppleInterfaceStyle or AppleAccentColor
             CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+            // settingsd writes the preferences of all users of the prefix (see settingsd.m)
+            CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
             CFPropertyListRef styleVal = CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication,
-                                                                kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+                                                                kCFPreferencesAnyUser, kCFPreferencesAnyHost);
             test_check("FollowHostAppearance disabled prevents settingsd modification", styleVal == NULL);
             if (styleVal) CFRelease(styleVal);
 
