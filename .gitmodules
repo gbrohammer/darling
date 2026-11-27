@@ -316,7 +316,7 @@
 	url = https://github.com/darlinghq/fmdb.git
 [submodule "src/external/swift"]
 	path = src/external/swift
-	url = https://github.com/darlinghq/darling-swift.git
+	url = https://github.com/gbrohammer/darling-swift.git
 [submodule "src/external/glut"]
 	path = src/external/glut
 	url = https://github.com/darlinghq/darling-glut.git
