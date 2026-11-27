@@ -294,12 +294,16 @@ static void postOnMainThread(NSString *name, AVCaptureSession *session) {
 		if (_running)
 			return;
 	}
-	// DARLING_AVFOUNDATION_TRACE_DELEGATE also logs the messages of the 3 s after a session starts (how the app
-	// hears of it).
+	// DARLING_AVFOUNDATION_TRACE_DELEGATE=<seconds> also logs the messages of the seconds (3 by default) after a
+	// session starts (how the app hears of it, what it does with the camera).
 	if (getenv("DARLING_AVFOUNDATION_TRACE_DELEGATE")) {
 		extern void instrumentObjcMessageSends(BOOL flag);
+		// The value is the number of seconds to log (3 when it is not a number).
+		int seconds = atoi(getenv("DARLING_AVFOUNDATION_TRACE_DELEGATE"));
+		if (seconds <= 0)
+			seconds = 3;
 		instrumentObjcMessageSends(YES);
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_global_queue(0, 0), ^{
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) seconds * NSEC_PER_SEC), dispatch_get_global_queue(0, 0), ^{
 			instrumentObjcMessageSends(NO);
 		});
 	}
