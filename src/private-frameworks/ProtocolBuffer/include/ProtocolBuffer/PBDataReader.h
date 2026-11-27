@@ -1,7 +1,7 @@
 /*
  This file is part of Darling.
 
- Copyright (C) 2020 Lubos Dolezel
+ Copyright (C) 2026 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -17,53 +17,71 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+// Reads the protocol buffer wire format (https://protobuf.dev/programming-guides/encoding/)
+// for the code protocol buffer compilers generate for ProtocolBuffer.framework: a loop of
+// PBReaderReadTag32AndType and typed reads, with marks around embedded messages.
+
+#ifndef _PBDATAREADER_H_
+#define _PBDATAREADER_H_
+
 #include <Foundation/Foundation.h>
 
-// not sure what this type is
-typedef int PBDataReaderMark;
+// The limit a mark saves while an embedded message is read (see PBReaderPlaceMark).
+typedef struct {
+	NSUInteger length;
+	NSUInteger offset;
+} PBDataReaderMark;
 
-@interface PBDataReader : NSObject
-
+@interface PBDataReader : NSObject {
+@public
+	NSData *_data;
+	const uint8_t *_bytes;
+	NSUInteger _pos;
+	NSUInteger _length; // the end of what may be read: the data, or an embedded message
+	BOOL _error;
+}
+- (instancetype)initWithData:(NSData *)data;
+@property (readonly) NSData *data;
+@property (readonly) NSUInteger position;
+- (BOOL)hasMoreData;
+- (BOOL)hasError;
 @end
 
-// seems to be either a macro or an inline function
-// (probably the latter)
-static inline BOOL PBReaderHasMoreData(PBDataReader* reader) {
-	return FALSE; // stubbed
-};
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-static inline void PBReaderReadTag32AndType(PBDataReader* reader, uint32_t* tag, uint8_t* type) {
-	return;
-};
+BOOL PBReaderHasMoreData(PBDataReader *reader);
+BOOL PBReaderHasError(PBDataReader *reader);
+// The next field's number (tag) and wire type; TYPE_END_GROUP for the end of a group.
+void PBReaderReadTag32AndType(PBDataReader *reader, uint32_t *tag, uint8_t *type);
+BOOL PBReaderReadBOOL(PBDataReader *reader);
+uint32_t PBReaderReadUint32(PBDataReader *reader);
+int32_t PBReaderReadInt32(PBDataReader *reader);
+uint64_t PBReaderReadUint64(PBDataReader *reader);
+int64_t PBReaderReadInt64(PBDataReader *reader);
+int32_t PBReaderReadSint32(PBDataReader *reader);
+int64_t PBReaderReadSint64(PBDataReader *reader);
+uint32_t PBReaderReadFixed32(PBDataReader *reader);
+uint64_t PBReaderReadFixed64(PBDataReader *reader);
+int32_t PBReaderReadSfixed32(PBDataReader *reader);
+int64_t PBReaderReadSfixed64(PBDataReader *reader);
+float PBReaderReadFloat(PBDataReader *reader);
+double PBReaderReadDouble(PBDataReader *reader);
+NSString *PBReaderReadString(PBDataReader *reader);
+NSData *PBReaderReadData(PBDataReader *reader);
+// Reads an embedded message's length and limits reading to it; the mark keeps the limit
+// that PBReaderRecallMark restores after the message was read.
+BOOL PBReaderPlaceMark(PBDataReader *reader, PBDataReaderMark *mark);
+void PBReaderRecallMark(PBDataReader *reader, const PBDataReaderMark *mark);
+// Skips the value of a field the reader does not know.
+BOOL PBReaderSkipValueWithTag(PBDataReader *reader, uint32_t tag, uint8_t type);
+uint16_t PBReaderReadBigEndianFixed16(PBDataReader *reader);
+uint32_t PBReaderReadBigEndianFixed32(PBDataReader *reader);
+uint64_t PBReaderReadBigEndianFixed64(PBDataReader *reader);
 
-static inline BOOL PBReaderHasError(PBDataReader* reader) {
-	return FALSE;
-};
-
-static inline BOOL PBReaderReadBOOL(PBDataReader* reader) {
-	return FALSE;
-};
-
-static inline uint32_t PBReaderReadUint32(PBDataReader *reader) {
-	return 0;
+#ifdef __cplusplus
 }
+#endif
 
-static inline int32_t PBReaderReadInt32(PBDataReader* reader) {
-	return 0;
-}
-
-static inline uint64_t PBReaderReadUint64(PBDataReader* reader) {
-	return 0;
-};
-
-NSString* PBReaderReadString(PBDataReader* reader);
-NSData* PBReaderReadData(PBDataReader* reader);
-BOOL PBReaderPlaceMark(PBDataReader* reader, PBDataReaderMark* mark);
-void PBReaderRecallMark(PBDataReader* reader, PBDataReaderMark* mark);
-BOOL PBReaderSkipValueWithTag(PBDataReader* reader, uint32_t tag, uint8_t type);
-
-// guesses
-uint16_t PBReaderReadBigEndianFixed16(PBDataReader* reader);
-uint32_t PBReaderReadBigEndianFixed32(PBDataReader* reader);
-uint64_t PBReaderReadBigEndianFixed64(PBDataReader* reader);
-void* PBReaderReadVarIntBuf(PBDataReader* reader);
+#endif // _PBDATAREADER_H_

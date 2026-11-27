@@ -20,7 +20,34 @@
 #import <ProtocolBuffer/PBCodable.h>
 #import <darling-stub-forwarding.h>
 
+// The base class of generated messages: they parse themselves in -readFrom: and write
+// themselves in -writeTo:; this class turns that into NSData and back.
 @implementation PBCodable
+
+- (id)initWithData:(NSData *)data {
+    if ((self = [self init]) == nil)
+        return nil;
+    PBDataReader *reader = [[PBDataReader alloc] initWithData:data];
+    BOOL ok = [self readFrom:reader] && !PBReaderHasError(reader);
+    [reader release];
+    if (!ok) {
+        [self release];
+        return nil;
+    }
+    return self;
+}
+
+- (NSData *)data {
+    PBDataWriter *writer = [[PBDataWriter alloc] init];
+    [self writeTo:writer];
+    NSData *data = [writer immutableData];
+    [writer release];
+    return data;
+}
+
+- (NSDictionary *)dictionaryRepresentation {
+    return [NSDictionary dictionary];
+}
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {

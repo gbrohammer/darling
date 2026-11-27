@@ -24,6 +24,10 @@ static inline NSUInteger PBHashInt(NSUInteger integer) {
 	return integer;
 };
 
+static inline NSUInteger PBHashDouble(double value) {
+	return (NSUInteger) value ^ (NSUInteger) (value * 1000003.0);
+};
+
 void* PBHashBytes(void);
 
 #endif // _PBHASHUTIL_H_

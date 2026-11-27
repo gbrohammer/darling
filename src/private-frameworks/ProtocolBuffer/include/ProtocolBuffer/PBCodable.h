@@ -26,6 +26,9 @@
 @interface PBCodable : NSObject
 
 - (id)initWithData:(NSData*)data;
+// Implemented by the generated subclasses.
+- (BOOL)readFrom:(PBDataReader*)reader;
+- (void)writeTo:(PBDataWriter*)writer;
 
 @property (readonly) NSDictionary* dictionaryRepresentation;
 @property (readonly) NSData* data;
