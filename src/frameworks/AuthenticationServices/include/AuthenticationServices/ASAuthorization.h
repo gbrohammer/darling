@@ -26,6 +26,13 @@ typedef NSString *ASAuthorizationScope NS_TYPED_ENUM;
 extern ASAuthorizationScope const ASAuthorizationScopeFullName;
 extern ASAuthorizationScope const ASAuthorizationScopeEmail;
 
+// The OpenID operation an ASAuthorizationOpenIDRequest asks for.
+typedef NSString *ASAuthorizationOpenIDOperation NS_TYPED_EXTENSIBLE_ENUM;
+extern ASAuthorizationOpenIDOperation const ASAuthorizationOperationImplicit;
+extern ASAuthorizationOpenIDOperation const ASAuthorizationOperationLogin;
+extern ASAuthorizationOpenIDOperation const ASAuthorizationOperationRefresh;
+extern ASAuthorizationOpenIDOperation const ASAuthorizationOperationLogout;
+
 @interface ASAuthorization : NSObject
 @property(nonatomic, readonly, strong) id<ASAuthorizationCredential> credential;
 @end
