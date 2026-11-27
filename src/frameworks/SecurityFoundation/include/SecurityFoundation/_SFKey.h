@@ -18,10 +18,12 @@
 */
 
 #include <Foundation/Foundation.h>
+#import <SecurityFoundation/_SFKeySpecifier.h>
 
 @interface _SFKey : NSObject
 
 @property (readonly, nonatomic) NSData* keyData;
+@property (readonly, nonatomic) SFKeySpecifier* keySpecifier;
 
 @end
 

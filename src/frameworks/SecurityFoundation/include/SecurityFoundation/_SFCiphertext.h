@@ -21,8 +21,10 @@
 
 #define SFCiphertext _SFCiphertext
 
-@interface SFCiphertext : NSObject
-
+@interface SFCiphertext : NSObject <NSSecureCoding, NSCopying>
+@property (readonly, nonatomic) NSData* ciphertext;
+@property (readonly, nonatomic) NSData* initializationVector;
+- (instancetype)initWithCiphertext:(NSData*)ciphertext initializationVector:(NSData*)initializationVector;
 @end
 
 #import <SecurityFoundation/_SFAuthenticatedCiphertext.h>

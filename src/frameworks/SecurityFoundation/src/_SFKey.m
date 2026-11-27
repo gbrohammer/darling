@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2019 Lubos Dolezel
+ Copyright (C) 2026 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -20,8 +21,36 @@
 #import <SecurityFoundation/_SFKey.h>
 #import <darling-stub-forwarding.h>
 
-@implementation _SFKey
+// A key: its raw bytes and what kind of key it is (the subclasses set them).
+@implementation _SFKey {
+    NSData *_keyData;
+    SFKeySpecifier *_keySpecifier;
+}
 
+// For the subclasses: a key with these bytes, of this kind.
+- (instancetype)_initWithKeyData:(NSData *)keyData specifier:(SFKeySpecifier *)specifier {
+    if ((self = [super init]) != nil) {
+        _keyData = [keyData copy];
+        _keySpecifier = [specifier retain];
+    }
+    return self;
+}
+
+- (NSData *)keyData {
+    return _keyData;
+}
+
+- (SFKeySpecifier *)keySpecifier {
+    return _keySpecifier;
+}
+
+- (void)dealloc {
+    [_keyData release];
+    [_keySpecifier release];
+    [super dealloc];
+}
+
+// Methods not implemented here are reported as stubs.
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [super methodSignatureForSelector: aSelector] ?: DarlingStubMethodSignature(aSelector);
 }
@@ -37,5 +66,4 @@
 + (void)forwardInvocation:(NSInvocation *)anInvocation {
     DarlingStubForwardInvocation(self, anInvocation);
 }
-
 @end

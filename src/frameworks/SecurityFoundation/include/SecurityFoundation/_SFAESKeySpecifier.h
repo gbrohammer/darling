@@ -30,5 +30,6 @@ typedef NS_ENUM(NSInteger, SFAESKeyBitSize) {
 @interface SFAESKeySpecifier : SFKeySpecifier
 
 - (instancetype)initWithBitSize:(SFAESKeyBitSize)bitSize;
+@property (readonly, nonatomic) SFAESKeyBitSize bitSize;
 
 @end

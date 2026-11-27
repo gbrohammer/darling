@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2019 Lubos Dolezel
+ Copyright (C) 2026 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -20,8 +21,31 @@
 #import <SecurityFoundation/_SFAESKeySpecifier.h>
 #import <darling-stub-forwarding.h>
 
-@implementation _SFAESKeySpecifier
+// The size of an AES key. SFAESKeyBitSize has the one value 256 (Security's keychain
+// uses it); its key is 32 bytes.
+@implementation _SFAESKeySpecifier {
+    SFAESKeyBitSize _bitSize;
+}
 
+- (instancetype)initWithBitSize:(SFAESKeyBitSize)bitSize {
+    if ((self = [super init]) != nil)
+        _bitSize = bitSize;
+    return self;
+}
+
+- (instancetype)init {
+    return [self initWithBitSize:SFAESKeyBitSize256];
+}
+
+- (SFAESKeyBitSize)bitSize {
+    return _bitSize;
+}
+
+- (NSUInteger)_keyLength {
+    return 32;
+}
+
+// Methods not implemented here are reported as stubs.
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [super methodSignatureForSelector: aSelector] ?: DarlingStubMethodSignature(aSelector);
 }
@@ -37,5 +61,4 @@
 + (void)forwardInvocation:(NSInvocation *)anInvocation {
     DarlingStubForwardInvocation(self, anInvocation);
 }
-
 @end

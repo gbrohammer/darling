@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2019 Lubos Dolezel
+ Copyright (C) 2026 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -22,6 +23,7 @@
 
 @implementation _SFKeySpecifier
 
+// Methods not implemented here are reported as stubs.
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [super methodSignatureForSelector: aSelector] ?: DarlingStubMethodSignature(aSelector);
 }
@@ -37,5 +39,4 @@
 + (void)forwardInvocation:(NSInvocation *)anInvocation {
     DarlingStubForwardInvocation(self, anInvocation);
 }
-
 @end
