@@ -753,6 +753,41 @@ static void setAttachmentLocked(CVBufferRef buffer, CFStringRef key, CFTypeRef v
 	removeValueLocked(attachmentDictionary(buffer, other, false), key, graveyard);
 }
 
+// The propagated color and field attachments of an IOSurface-backed buffer are mirrored into its
+// surface as values named IOSurface<suffix> (CVImageBufferYCbCrMatrix -> IOSurfaceYCbCrMatrix), where
+// the processes that get the surface (and Core Animation, which shows it) read them; removing one
+// removes its value. Other attachments, and ones that do not propagate, stay out (macOS 27.2.1).
+static void mirrorAttachmentsToSurface(CVBufferRef buffer)
+{
+	if (buffer->surface == NULL)
+		return;
+	static const struct { CFStringRef attachment; CFStringRef value; } mirrored[] = {
+		{ CFSTR("CVImageBufferYCbCrMatrix"), CFSTR("IOSurfaceYCbCrMatrix") },
+		{ CFSTR("CVImageBufferColorPrimaries"), CFSTR("IOSurfaceColorPrimaries") },
+		{ CFSTR("CVImageBufferTransferFunction"), CFSTR("IOSurfaceTransferFunction") },
+		{ CFSTR("CVImageBufferChromaLocationTopField"), CFSTR("IOSurfaceChromaLocationTopField") },
+		{ CFSTR("CVImageBufferChromaLocationBottomField"), CFSTR("IOSurfaceChromaLocationBottomField") },
+		{ CFSTR("CVFieldCount"), CFSTR("IOSurfaceFieldCount") },
+	};
+	const size_t count = sizeof(mirrored) / sizeof(mirrored[0]);
+	CFTypeRef values[sizeof(mirrored) / sizeof(mirrored[0])];
+	pthread_mutex_lock(&attachmentLock);
+	for (size_t i = 0; i < count; i++) {
+		values[i] = buffer->propagatingAttachments ? CFDictionaryGetValue(buffer->propagatingAttachments, mirrored[i].attachment) : NULL;
+		if (values[i])
+			CFRetain(values[i]);
+	}
+	pthread_mutex_unlock(&attachmentLock);
+	for (size_t i = 0; i < count; i++) {
+		if (values[i]) {
+			IOSurfaceSetValue(buffer->surface, mirrored[i].value, values[i]);
+			CFRelease(values[i]);
+		} else {
+			IOSurfaceRemoveValue(buffer->surface, mirrored[i].value);
+		}
+	}
+}
+
 void CVBufferSetAttachment(CVBufferRef buffer, CFStringRef key, CFTypeRef value, CVAttachmentMode attachmentMode)
 {
 	if (!buffer || !key)
@@ -762,6 +797,7 @@ void CVBufferSetAttachment(CVBufferRef buffer, CFStringRef key, CFTypeRef value,
 	setAttachmentLocked(buffer, key, value, attachmentMode, graveyard);
 	pthread_mutex_unlock(&attachmentLock);
 	graveyardEmpty(graveyard);
+	mirrorAttachmentsToSurface(buffer);
 }
 
 static CFTypeRef findAttachmentLocked(CVBufferRef buffer, CFStringRef key, CVAttachmentMode* attachmentMode)
@@ -819,6 +855,7 @@ void CVBufferRemoveAttachment(CVBufferRef buffer, CFStringRef key)
 	removeValueLocked(buffer->localAttachments, key, graveyard);
 	pthread_mutex_unlock(&attachmentLock);
 	graveyardEmpty(graveyard);
+	mirrorAttachmentsToSurface(buffer);
 }
 
 void CVBufferRemoveAllAttachments(CVBufferRef buffer)
@@ -845,6 +882,7 @@ void CVBufferRemoveAllAttachments(CVBufferRef buffer)
 	}
 	pthread_mutex_unlock(&attachmentLock);
 	graveyardEmpty(graveyard);
+	mirrorAttachmentsToSurface(buffer);
 }
 
 CFDictionaryRef CVBufferGetAttachments(CVBufferRef buffer, CVAttachmentMode attachmentMode)
@@ -890,6 +928,7 @@ void CVBufferSetAttachments(CVBufferRef buffer, CFDictionaryRef theAttachments, 
 	CFDictionaryApplyFunction(theAttachments, setAttachmentFromDictionary, args);
 	pthread_mutex_unlock(&attachmentLock);
 	graveyardEmpty(graveyard);
+	mirrorAttachmentsToSurface(buffer);
 }
 
 void CVBufferPropagateAttachments(CVBufferRef sourceBuffer, CVBufferRef destinationBuffer)

@@ -460,6 +460,47 @@ static void testPools(void)
 	CFRelease(format);
 }
 
+// Propagated color and field attachments are mirrored into the surface's values (IOSurfaceYCbCrMatrix
+// and so on), also their removal; local attachments and other keys are not (macOS 27.2.1).
+static Boolean surfaceValueIs(IOSurfaceRef surface, CFStringRef key, CFTypeRef expected)
+{
+	CFTypeRef value = IOSurfaceCopyValue(surface, key);
+	Boolean same = (value == NULL && expected == NULL) || (value != NULL && expected != NULL && CFEqual(value, expected));
+	if (value)
+		CFRelease(value);
+	return same;
+}
+
+static void testSurfaceValues(void)
+{
+	CFDictionaryRef withSurface = surfaceAttributes();
+	CVPixelBufferRef buffer = create(64, 48, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, withSurface);
+	IOSurfaceRef surface = buffer ? CVPixelBufferGetIOSurface(buffer) : NULL;
+	CHECK(surface != NULL);
+	if (surface) {
+		CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_601_4, kCVAttachmentMode_ShouldNotPropagate);
+		CHECK(surfaceValueIs(surface, CFSTR("IOSurfaceYCbCrMatrix"), NULL));
+		CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+		CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+		CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+		CVBufferSetAttachment(buffer, kCVImageBufferChromaLocationTopFieldKey, kCVImageBufferChromaLocation_Left, kCVAttachmentMode_ShouldPropagate);
+		CVBufferSetAttachment(buffer, CFSTR("MyKey"), kCFBooleanTrue, kCVAttachmentMode_ShouldPropagate);
+		CHECK(surfaceValueIs(surface, CFSTR("IOSurfaceYCbCrMatrix"), kCVImageBufferYCbCrMatrix_ITU_R_709_2));
+		CHECK(surfaceValueIs(surface, CFSTR("IOSurfaceColorPrimaries"), kCVImageBufferColorPrimaries_ITU_R_709_2));
+		CHECK(surfaceValueIs(surface, CFSTR("IOSurfaceTransferFunction"), kCVImageBufferTransferFunction_ITU_R_709_2));
+		CHECK(surfaceValueIs(surface, CFSTR("IOSurfaceChromaLocationTopField"), kCVImageBufferChromaLocation_Left));
+		CHECK(surfaceValueIs(surface, CFSTR("MyKey"), NULL) && surfaceValueIs(surface, CFSTR("IOSurfaceMyKey"), NULL));
+		CVBufferRemoveAttachment(buffer, kCVImageBufferYCbCrMatrixKey);
+		CHECK(surfaceValueIs(surface, CFSTR("IOSurfaceYCbCrMatrix"), NULL));
+		CHECK(surfaceValueIs(surface, CFSTR("IOSurfaceColorPrimaries"), kCVImageBufferColorPrimaries_ITU_R_709_2));
+		CVBufferRemoveAllAttachments(buffer);
+		CHECK(surfaceValueIs(surface, CFSTR("IOSurfaceColorPrimaries"), NULL));
+		CHECK(surfaceValueIs(surface, CFSTR("IOSurfaceTransferFunction"), NULL));
+	}
+	CVPixelBufferRelease(buffer);
+	CFRelease(withSurface);
+}
+
 int main(void)
 {
 	testBacking();
@@ -467,6 +508,7 @@ int main(void)
 	testRoundTrip();
 	testCreateWithIOSurface();
 	testPools();
+	testSurfaceValues();
 
 	if (g_failures == 0)
 		printf("PASS\n");
