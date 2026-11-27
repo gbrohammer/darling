@@ -202,6 +202,34 @@ static OSStatus CheckStreamListenerTarget(AudioObjectID streamID)
 	return GetObject(streamID & 0xffffu) != nullptr ? kAudioHardwareNoError : kAudioHardwareBadObjectError;
 }
 
+// A device answers the format properties of a stream for the first stream it has in the property's scope
+// (either direction for the global scope), as on macOS 27.2.1: kAudioStreamPropertyPhysicalFormat of an output
+// device in the output scope is its output stream's; in a scope without a stream it is an unknown property.
+// Microsoft Teams reads a device's formats this way before it starts its call audio.
+static bool ForwardToStream(AudioObjectID objID, const AudioObjectPropertyAddress* inAddress, AudioObjectID* streamID)
+{
+	switch (inAddress->mSelector)
+	{
+		case kAudioStreamPropertyPhysicalFormat:
+		case kAudioStreamPropertyVirtualFormat:
+		case kAudioStreamPropertyAvailablePhysicalFormats:
+		case kAudioStreamPropertyAvailableVirtualFormats:
+			break;
+		default:
+			return false;
+	}
+	AudioHardwareImpl* device = GetObject(objID);
+	if (!device || objID == kAudioObjectSystemObject)
+		return false;
+	AudioObjectPropertyAddress streams = { kAudioDevicePropertyStreams, inAddress->mScope, kAudioObjectPropertyElementMaster };
+	AudioStreamID ids[8];
+	UInt32 size = sizeof(ids);
+	if (device->getPropertyData(&streams, 0, nullptr, &size, ids) != kAudioHardwareNoError || size < sizeof(AudioStreamID))
+		return false;
+	*streamID = ids[0];
+	return true;
+}
+
 void AudioObjectShow(AudioObjectID inObjectID)
 {
 	AudioHardwareImpl* obj = GetObject(inObjectID);
@@ -212,6 +240,9 @@ void AudioObjectShow(AudioObjectID inObjectID)
 Boolean AudioObjectHasProperty(AudioObjectID inObjectID,
 		const AudioObjectPropertyAddress* inAddress)
 {
+	AudioObjectID streamID;
+	if (!IsStreamObject(inObjectID) && ForwardToStream(inObjectID, inAddress, &streamID))
+		inObjectID = streamID;
 	if (IsStreamObject(inObjectID))
 	{
 		UInt32 size = 0;
@@ -228,6 +259,9 @@ Boolean AudioObjectHasProperty(AudioObjectID inObjectID,
 OSStatus AudioObjectIsPropertySettable(AudioObjectID inObjectID,
 		const AudioObjectPropertyAddress* inAddress, Boolean* outIsSettable)
 {
+	AudioObjectID streamID;
+	if (!IsStreamObject(inObjectID) && ForwardToStream(inObjectID, inAddress, &streamID))
+		inObjectID = streamID;
 	if (IsStreamObject(inObjectID))
 	{
 		UInt32 size = 0;
@@ -249,6 +283,9 @@ OSStatus AudioObjectGetPropertyDataSize(AudioObjectID inObjectID,
 		const AudioObjectPropertyAddress* inAddress, UInt32 inQualifierDataSize,
 		const void* inQualifierData, UInt32* outDataSize)
 {
+	AudioObjectID streamID;
+	if (!IsStreamObject(inObjectID) && ForwardToStream(inObjectID, inAddress, &streamID))
+		inObjectID = streamID;
 	if (IsStreamObject(inObjectID))
 		return GetStreamPropertyData(inObjectID, inAddress, outDataSize, nullptr);
 
@@ -264,6 +301,9 @@ OSStatus AudioObjectGetPropertyData(AudioObjectID inObjectID,
 		const AudioObjectPropertyAddress* inAddress, UInt32 inQualifierDataSize,
 		const void* inQualifierData, UInt32* ioDataSize, void* outData)
 {
+	AudioObjectID streamID;
+	if (!IsStreamObject(inObjectID) && ForwardToStream(inObjectID, inAddress, &streamID))
+		inObjectID = streamID;
 	if (IsStreamObject(inObjectID))
 		return GetStreamPropertyData(inObjectID, inAddress, ioDataSize, outData);
 
@@ -279,6 +319,9 @@ OSStatus AudioObjectSetPropertyData(AudioObjectID inObjectID,
 		const AudioObjectPropertyAddress* inAddress, UInt32 inQualifierDataSize,
 		const void* inQualifierData, UInt32 inDataSize, const void* inData)
 {
+	AudioObjectID streamID;
+	if (!IsStreamObject(inObjectID) && ForwardToStream(inObjectID, inAddress, &streamID))
+		inObjectID = streamID;
 	if (IsStreamObject(inObjectID))
 		return SetStreamPropertyData(inObjectID, inAddress, inDataSize, inData);
 	AudioHardwareImpl* obj = GetObject(inObjectID);
