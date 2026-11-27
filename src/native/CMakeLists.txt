@@ -10,6 +10,9 @@ if (COMPONENT_cli OR COMPONENT_dev_gui_common OR COMPONENT_iokitd)
 	set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "cli_gui_common")
 
 	wrap_elf(dbus libdbus-1.so)
+	# Big-number arithmetic (the Diffie-Hellman exchange of the Secret Service session
+	# that libaks uses for the keychain's key); Darling's corecrypto has no bignums.
+	wrap_elf(gmp libgmp.so.10)
 endif()
 
 if (COMPONENT_gui)
