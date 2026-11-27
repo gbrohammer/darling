@@ -58,6 +58,8 @@ extern const CFStringRef kCVImageBufferMasteringDisplayColorVolumeKey;
 
 extern CFStringRef const kCVImageBufferPixelAspectRatioHorizontalSpacingKey;
 extern CFStringRef const kCVImageBufferPixelAspectRatioVerticalSpacingKey;
+extern const CFStringRef kCVImageBufferFieldCountKey;
+extern const CFStringRef kCVImageBufferFieldDetailKey;
 
 extern CFStringRef const kCVImageBufferYCbCrMatrix_ITU_R_709_2;
 extern CFStringRef const kCVImageBufferYCbCrMatrix_ITU_R_601_4;

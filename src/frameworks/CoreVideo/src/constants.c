@@ -12,6 +12,8 @@ const CFStringRef kCVImageBufferChromaLocationTopFieldKey = CFSTR("CVImageBuffer
 
 const CFStringRef kCVImageBufferPixelAspectRatioHorizontalSpacingKey = CFSTR("HorizontalSpacing");
 const CFStringRef kCVImageBufferPixelAspectRatioVerticalSpacingKey = CFSTR("VerticalSpacing");
+const CFStringRef kCVImageBufferFieldCountKey = CFSTR("CVFieldCount");
+const CFStringRef kCVImageBufferFieldDetailKey = CFSTR("CVFieldDetail");
 
 const CFStringRef kCVImageBufferYCbCrMatrix_ITU_R_709_2 = CFSTR("ITU_R_709_2");
 const CFStringRef kCVImageBufferYCbCrMatrix_ITU_R_601_4 = CFSTR("ITU_R_601_4");
