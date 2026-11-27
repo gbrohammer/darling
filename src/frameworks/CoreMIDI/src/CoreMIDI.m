@@ -257,18 +257,6 @@ void* MIDIEntityGetSource(void)
     return NULL;
 }
 
-void* MIDIEventListAdd(void)
-{
-    if (verbose) puts("STUB: MIDIEventListAdd called");
-    return NULL;
-}
-
-void* MIDIEventListInit(void)
-{
-    if (verbose) puts("STUB: MIDIEventListInit called");
-    return NULL;
-}
-
 void* MIDIExternalDeviceCreate(void)
 {
     if (verbose) puts("STUB: MIDIExternalDeviceCreate called");
