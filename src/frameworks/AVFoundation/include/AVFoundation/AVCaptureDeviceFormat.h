@@ -18,7 +18,17 @@
 */
 
 #include <Foundation/Foundation.h>
+#import <CoreMedia/CMFormatDescription.h>
+#import <CoreGraphics/CGBase.h>
+#import <AVFoundation/AVMediaFormat.h>
 
+@class AVFrameRateRange;
 @interface AVCaptureDeviceFormat : NSObject
-
+@property (readonly) AVMediaType mediaType;
+@property (readonly) CMFormatDescriptionRef formatDescription;
+@property (readonly) NSArray<AVFrameRateRange *> *videoSupportedFrameRateRanges;
+@property (readonly) CMVideoDimensions highResolutionStillImageDimensions;
+@property (readonly) CGFloat videoMaxZoomFactor;
+@property (readonly, getter=isVideoBinned) BOOL videoBinned;
+@property (readonly) float videoFieldOfView;
 @end

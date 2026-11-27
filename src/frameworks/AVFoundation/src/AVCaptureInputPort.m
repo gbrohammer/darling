@@ -1,7 +1,7 @@
 /*
  This file is part of Darling.
 
- Copyright (C) 2017 Lubos Dolezel
+ Copyright (C) 2026 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -17,25 +17,51 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <AVFoundation/AVCaptureInputPort.h>
-#import <darling-stub-forwarding.h>
+#import "AVCaptureCameraInternal.h"
 
-@implementation AVCaptureInputPort
-
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [super methodSignatureForSelector: aSelector] ?: DarlingStubMethodSignature(aSelector);
+@implementation AVCaptureInputPort {
+	AVCaptureInput *_input; // not retained: the input owns its ports
+	AVMediaType _mediaType;
+	CMFormatDescriptionRef _formatDescription;
+	BOOL _enabled;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    DarlingStubForwardInvocation(self, anInvocation);
+- (instancetype) _initWithInput: (AVCaptureInput *) input mediaType: (AVMediaType) mediaType
+              formatDescription: (CMFormatDescriptionRef) formatDescription {
+	if (!(self = [super init]))
+		return nil;
+	_input = input;
+	_mediaType = [mediaType copy];
+	_formatDescription = formatDescription ? (CMFormatDescriptionRef) CFRetain(formatDescription) : NULL;
+	_enabled = YES;
+	return self;
 }
 
-+ (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [super methodSignatureForSelector: aSelector] ?: DarlingStubMethodSignature(aSelector);
+- (void) dealloc {
+	[_mediaType release];
+	if (_formatDescription)
+		CFRelease(_formatDescription);
+	[super dealloc];
 }
 
-+ (void)forwardInvocation:(NSInvocation *)anInvocation {
-    DarlingStubForwardInvocation(self, anInvocation);
+- (AVCaptureInput *) input {
+	return _input;
+}
+
+- (AVMediaType) mediaType {
+	return _mediaType;
+}
+
+- (CMFormatDescriptionRef) formatDescription {
+	return _formatDescription;
+}
+
+- (BOOL) isEnabled {
+	return _enabled;
+}
+
+- (void) setEnabled: (BOOL) enabled {
+	_enabled = enabled;
 }
 
 @end

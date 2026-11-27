@@ -18,7 +18,9 @@
 */
 
 #include <Foundation/Foundation.h>
+#import <AVFoundation/AVCaptureInputPort.h>
 
+@class AVCaptureInputPort;
 @interface AVCaptureInput : NSObject
-
+@property (readonly) NSArray<AVCaptureInputPort *> *ports;
 @end

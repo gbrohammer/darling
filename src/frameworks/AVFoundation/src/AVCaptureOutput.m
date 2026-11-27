@@ -1,7 +1,7 @@
 /*
  This file is part of Darling.
 
- Copyright (C) 2017 Lubos Dolezel
+ Copyright (C) 2026 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -17,25 +17,60 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <AVFoundation/AVCaptureOutput.h>
-#import <darling-stub-forwarding.h>
+#import "AVCaptureCameraInternal.h"
 
-@implementation AVCaptureOutput
-
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [super methodSignatureForSelector: aSelector] ?: DarlingStubMethodSignature(aSelector);
+@implementation AVCaptureOutput {
+	NSMutableArray<AVCaptureConnection *> *_connections;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    DarlingStubForwardInvocation(self, anInvocation);
+- (instancetype) init {
+	if (!(self = [super init]))
+		return nil;
+	_connections = [NSMutableArray new];
+	return self;
 }
 
-+ (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [super methodSignatureForSelector: aSelector] ?: DarlingStubMethodSignature(aSelector);
+- (void) dealloc {
+	[_connections release];
+	[super dealloc];
 }
 
-+ (void)forwardInvocation:(NSInvocation *)anInvocation {
-    DarlingStubForwardInvocation(self, anInvocation);
+- (NSArray<AVCaptureConnection *> *) connections {
+	@synchronized (_connections) {
+		return [[_connections copy] autorelease];
+	}
+}
+
+- (AVCaptureConnection *) connectionWithMediaType: (AVMediaType) mediaType {
+	for (AVCaptureConnection *connection in [self connections]) {
+		for (AVCaptureInputPort *port in connection.inputPorts) {
+			if ([port.mediaType isEqualToString: mediaType])
+				return connection;
+		}
+	}
+	return nil;
+}
+
+- (BOOL) _acceptsMediaType: (AVMediaType) mediaType {
+	return NO;
+}
+
+- (void) _addConnection: (AVCaptureConnection *) connection {
+	@synchronized (_connections) {
+		[_connections addObject: connection];
+	}
+}
+
+- (void) _removeConnection: (AVCaptureConnection *) connection {
+	@synchronized (_connections) {
+		[_connections removeObjectIdenticalTo: connection];
+	}
+}
+
+- (void) _startCapturing {
+}
+
+- (void) _stopCapturing {
 }
 
 @end

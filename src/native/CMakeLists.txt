@@ -60,6 +60,15 @@ if (COMPONENT_gui)
 		message(STATUS "native: skipping Wayland ELF wrappers (missing complete wayland-client>=1.20, wayland-cursor, xkbcommon stack)")
 	endif()
 
+	# PipeWire, the desktop's media server: AVFoundation's cameras are its video sources. Optional, on the
+	# build host and at run time (darling_pipewire_available()).
+	find_library(PIPEWIRE_LIBRARY NAMES libpipewire-0.3.so.0 pipewire-0.3)
+	if (PIPEWIRE_LIBRARY)
+		wrap_elf(pipewire ${PIPEWIRE_LIBRARY} OPTIONAL darling_pipewire_available)
+	else()
+		message(STATUS "native: skipping the libpipewire wrapper (libpipewire-0.3 not found)")
+	endif()
+
 	wrap_elf(cairo libcairo.so)
 	# The host's libGL, behind OpenGL.framework: not at the public path of libGL.dylib,
 	# which is a thin library re-exporting the framework (src/frameworks/OpenGL), so that

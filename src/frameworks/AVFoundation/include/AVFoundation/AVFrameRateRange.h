@@ -18,7 +18,11 @@
 */
 
 #include <Foundation/Foundation.h>
+#import <CoreMedia/CMTime.h>
 
 @interface AVFrameRateRange : NSObject
-
+@property (readonly) Float64 minFrameRate;
+@property (readonly) Float64 maxFrameRate;
+@property (readonly) CMTime minFrameDuration;
+@property (readonly) CMTime maxFrameDuration;
 @end

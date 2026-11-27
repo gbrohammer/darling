@@ -21,6 +21,19 @@ include_directories(
     ${FFMPEG_INCLUDE_DIR}
 )
 
+# Cameras are PipeWire's video sources (src/AVCaptureCameraBackend.m). The host's libpipewire is optional at
+# run time (loaded through its wrapper); its headers, SPA's header-only C among them, are needed to build.
+find_package(PkgConfig QUIET)
+if (PKG_CONFIG_FOUND)
+    pkg_check_modules(PIPEWIRE QUIET libpipewire-0.3)
+endif()
+if (PIPEWIRE_FOUND)
+    include_directories(${PIPEWIRE_INCLUDE_DIRS})
+    add_definitions(-DDARLING_HAVE_PIPEWIRE=1)
+else()
+    message(STATUS "AVFoundation: libpipewire-0.3 headers not found; built without cameras")
+endif()
+
 add_framework(AVFoundation
     FAT
     CURRENT_VERSION
@@ -294,6 +307,8 @@ add_framework(AVFoundation
         src/AVCaptureDALDevice.m
         src/AVCaptureDeviceInternal.m
         src/AVCaptureDevice.m
+        src/AVCaptureCameraBackend.m
+        src/AVCaptureFrameConverter.m
         src/AVOutputDeviceAuthorizationSessionInternal.m
         src/AVOutputDeviceAuthorizationSession.m
         src/AVOutputDeviceAuthorizationRequestInternal.m

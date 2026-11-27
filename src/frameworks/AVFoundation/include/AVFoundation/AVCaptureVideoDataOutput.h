@@ -18,7 +18,22 @@
 */
 
 #include <Foundation/Foundation.h>
+#import <CoreMedia/CMSampleBuffer.h>
+#import <dispatch/dispatch.h>
+#import <AVFoundation/AVCaptureOutput.h>
 
-@interface AVCaptureVideoDataOutput : NSObject
-
+@class AVCaptureVideoDataOutput, AVCaptureConnection;
+@protocol AVCaptureVideoDataOutputSampleBufferDelegate <NSObject>
+@optional
+- (void) captureOutput: (AVCaptureOutput *) output didOutputSampleBuffer: (CMSampleBufferRef) sampleBuffer fromConnection: (AVCaptureConnection *) connection;
+- (void) captureOutput: (AVCaptureOutput *) output didDropSampleBuffer: (CMSampleBufferRef) sampleBuffer fromConnection: (AVCaptureConnection *) connection;
+@end
+@interface AVCaptureVideoDataOutput : AVCaptureOutput
+- (void) setSampleBufferDelegate: (id<AVCaptureVideoDataOutputSampleBufferDelegate>) delegate queue: (dispatch_queue_t) queue;
+@property (readonly) id<AVCaptureVideoDataOutputSampleBufferDelegate> sampleBufferDelegate;
+@property (readonly) dispatch_queue_t sampleBufferCallbackQueue;
+@property (copy) NSDictionary<NSString *, id> *videoSettings;
+@property (readonly) NSArray<NSNumber *> *availableVideoCVPixelFormatTypes;
+@property BOOL alwaysDiscardsLateVideoFrames;
+@property CMTime minFrameDuration;
 @end

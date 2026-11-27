@@ -19,6 +19,7 @@
 
 #include <Foundation/Foundation.h>
 #include <AVFoundation/AVMediaFormat.h>
+#include <CoreMedia/CMTime.h>
 
 typedef NS_ENUM(NSInteger, AVAuthorizationStatus) {
 	AVAuthorizationStatusNotDetermined = 0,
@@ -42,13 +43,50 @@ extern NSString *const AVCaptureDeviceTypeExternal;
 extern NSString *const AVCaptureDeviceTypeContinuityCamera;
 extern NSString *const AVCaptureDeviceTypeDeskViewCamera;
 
+typedef NSString *AVCaptureDeviceType;
+
+typedef NS_ENUM(NSInteger, AVCaptureDevicePosition) {
+	AVCaptureDevicePositionUnspecified = 0,
+	AVCaptureDevicePositionBack = 1,
+	AVCaptureDevicePositionFront = 2,
+};
+
+@class AVCaptureDeviceFormat;
+
 @interface AVCaptureDevice : NSObject
 
-+ (NSArray*)devices;
-+ (NSArray*)devicesWithMediaType:(AVMediaType)mediaType;
++ (NSArray<AVCaptureDevice *> *)devices;
++ (NSArray<AVCaptureDevice *> *)devicesWithMediaType:(AVMediaType)mediaType;
 + (AVCaptureDevice*)defaultDeviceWithMediaType:(AVMediaType)mediaType;
++ (AVCaptureDevice *)deviceWithUniqueID:(NSString *)deviceUniqueID;
 
 + (AVAuthorizationStatus)authorizationStatusForMediaType:(AVMediaType)mediaType;
 + (void)requestAccessForMediaType:(AVMediaType)mediaType completionHandler:(void (^)(BOOL granted))handler;
 
+@property (readonly) NSString *uniqueID;
+@property (readonly) NSString *modelID;
+@property (readonly) NSString *localizedName;
+@property (readonly) NSString *manufacturer;
+@property (readonly) int32_t transportType;
+@property (readonly) AVCaptureDeviceType deviceType;
+@property (readonly) AVCaptureDevicePosition position;
+@property (readonly, getter=isConnected) BOOL connected;
+@property (readonly, getter=isSuspended) BOOL suspended;
+@property (readonly, getter=isInUseByAnotherApplication) BOOL inUseByAnotherApplication;
+@property (readonly) NSArray<AVCaptureDeviceFormat *> *formats;
+@property (retain) AVCaptureDeviceFormat *activeFormat;
+@property CMTime activeVideoMinFrameDuration;
+@property CMTime activeVideoMaxFrameDuration;
+- (BOOL)hasMediaType:(AVMediaType)mediaType;
+- (BOOL)supportsAVCaptureSessionPreset:(NSString *)preset;
+- (BOOL)lockForConfiguration:(NSError **)outError;
+- (void)unlockForConfiguration;
+
+@end
+
+@interface AVCaptureDeviceDiscoverySession : NSObject
++ (instancetype)discoverySessionWithDeviceTypes:(NSArray<AVCaptureDeviceType> *)deviceTypes
+                                      mediaType:(AVMediaType)mediaType
+                                       position:(AVCaptureDevicePosition)position;
+@property (readonly) NSArray<AVCaptureDevice *> *devices;
 @end

@@ -44,6 +44,23 @@ extern const AVCaptureSessionPreset AVCaptureSessionPresetHigh;
 extern const AVCaptureSessionPreset AVCaptureSessionPresetLow;
 extern const AVCaptureSessionPreset AVCaptureSessionPresetMedium;
 
+@class AVCaptureInput, AVCaptureOutput, AVCaptureConnection;
 @interface AVCaptureSession : NSObject
-
+@property (readonly) NSArray<AVCaptureInput *> *inputs;
+@property (readonly) NSArray<AVCaptureOutput *> *outputs;
+@property (readonly) NSArray<AVCaptureConnection *> *connections;
+@property (copy) AVCaptureSessionPreset sessionPreset;
+@property (readonly, getter=isRunning) BOOL running;
+@property (readonly, getter=isInterrupted) BOOL interrupted;
+- (BOOL) canSetSessionPreset: (AVCaptureSessionPreset) preset;
+- (BOOL) canAddInput: (AVCaptureInput *) input;
+- (void) addInput: (AVCaptureInput *) input;
+- (void) removeInput: (AVCaptureInput *) input;
+- (BOOL) canAddOutput: (AVCaptureOutput *) output;
+- (void) addOutput: (AVCaptureOutput *) output;
+- (void) removeOutput: (AVCaptureOutput *) output;
+- (void) beginConfiguration;
+- (void) commitConfiguration;
+- (void) startRunning;
+- (void) stopRunning;
 @end

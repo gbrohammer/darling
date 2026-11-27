@@ -18,7 +18,20 @@
 */
 
 #include <Foundation/Foundation.h>
+#import <CoreMedia/CMTime.h>
 
+@class AVCaptureInputPort, AVCaptureOutput;
 @interface AVCaptureConnection : NSObject
-
+- (instancetype) initWithInputPorts: (NSArray<AVCaptureInputPort *> *) ports output: (AVCaptureOutput *) output;
+@property (readonly) NSArray<AVCaptureInputPort *> *inputPorts;
+@property (readonly) AVCaptureOutput *output;
+@property (getter=isEnabled) BOOL enabled;
+@property (readonly, getter=isActive) BOOL active;
+@property (readonly, getter=isVideoMinFrameDurationSupported) BOOL supportsVideoMinFrameDuration;
+@property CMTime videoMinFrameDuration;
+@property (readonly, getter=isVideoMaxFrameDurationSupported) BOOL supportsVideoMaxFrameDuration;
+@property CMTime videoMaxFrameDuration;
+@property (readonly, getter=isVideoMirroringSupported) BOOL supportsVideoMirroring;
+@property BOOL automaticallyAdjustsVideoMirroring;
+@property (getter=isVideoMirrored) BOOL videoMirrored;
 @end
