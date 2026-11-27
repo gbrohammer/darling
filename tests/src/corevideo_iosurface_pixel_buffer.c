@@ -2,7 +2,8 @@
 //
 // IOSurface-backed CVPixelBuffers, as observed on macOS 27.0.1 (arm64 and x86_64): a buffer is
 // IOSurface-backed when its attributes contain kCVPixelBufferIOSurfacePropertiesKey (also with
-// an empty dictionary) and for CVPixelBufferCreateWithIOSurface, and is in memory otherwise,
+// an empty dictionary) or kCVPixelBufferMetalCompatibilityKey = true (macOS 27.2.1) and for
+// CVPixelBufferCreateWithIOSurface, and is in memory otherwise,
 // also when created around the caller's bytes. The surface has the buffer's size, format,
 // bytes per row and planes. The base address is only available while the buffer is locked;
 // the first lock locks the surface with that lock's flags, nested locks only count, and the
@@ -64,6 +65,48 @@ static void testBacking(void)
 	buffer = create(33, 17, kCVPixelFormatType_32BGRA, empty);
 	CHECK(buffer && CVPixelBufferGetIOSurface(buffer) == NULL);
 	CVPixelBufferRelease(buffer);
+
+	// Metal compatibility makes the buffer IOSurface-backed too (macOS 27.2.1), also from a pool; the
+	// other compatibility keys do not.
+	CFDictionaryRef metal = attributes(kCVPixelBufferMetalCompatibilityKey, kCFBooleanTrue);
+	buffer = create(33, 17, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, metal);
+	CHECK(buffer && CVPixelBufferGetIOSurface(buffer) != NULL);
+	CVPixelBufferRelease(buffer);
+	CFDictionaryRef notMetal = attributes(kCVPixelBufferMetalCompatibilityKey, kCFBooleanFalse);
+	buffer = create(33, 17, kCVPixelFormatType_32BGRA, notMetal);
+	CHECK(buffer && CVPixelBufferGetIOSurface(buffer) == NULL);
+	CVPixelBufferRelease(buffer);
+	const CFStringRef otherKeys[] = { kCVPixelBufferCGImageCompatibilityKey, kCVPixelBufferCGBitmapContextCompatibilityKey,
+	                                  kCVPixelBufferOpenGLCompatibilityKey };
+	for (size_t i = 0; i < sizeof(otherKeys) / sizeof(otherKeys[0]); i++) {
+		CFDictionaryRef other = attributes(otherKeys[i], kCFBooleanTrue);
+		buffer = create(33, 17, kCVPixelFormatType_32BGRA, other);
+		CHECK(buffer && CVPixelBufferGetIOSurface(buffer) == NULL);
+		CVPixelBufferRelease(buffer);
+		CFRelease(other);
+	}
+	{
+		const void *keys[] = { kCVPixelBufferMetalCompatibilityKey, kCVPixelBufferWidthKey, kCVPixelBufferHeightKey,
+		                       kCVPixelBufferPixelFormatTypeKey };
+		CFNumberRef width = number(64), height = number(48), format = number(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+		const void *values[] = { kCFBooleanTrue, width, height, format };
+		CFDictionaryRef poolAttributes = CFDictionaryCreate(NULL, keys, values, 4, &kCFTypeDictionaryKeyCallBacks,
+			&kCFTypeDictionaryValueCallBacks);
+		CVPixelBufferPoolRef pool = NULL;
+		CHECK(CVPixelBufferPoolCreate(NULL, NULL, poolAttributes, &pool) == kCVReturnSuccess);
+		buffer = NULL;
+		if (pool)
+			CHECK(CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &buffer) == kCVReturnSuccess);
+		CHECK(buffer && CVPixelBufferGetIOSurface(buffer) != NULL);
+		CVPixelBufferRelease(buffer);
+		CVPixelBufferPoolRelease(pool);
+		CFRelease(poolAttributes);
+		CFRelease(width);
+		CFRelease(height);
+		CFRelease(format);
+	}
+	CFRelease(metal);
+	CFRelease(notMetal);
 
 	// With the key, also with an empty dictionary, the pixels are in a surface of the same geometry.
 	buffer = create(33, 17, kCVPixelFormatType_32BGRA, withSurface);

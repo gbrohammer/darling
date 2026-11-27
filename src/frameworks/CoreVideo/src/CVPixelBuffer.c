@@ -9,7 +9,8 @@
 
 // CVPixelBuffer: packed and planar pixel buffers, in memory or in an IOSurface.
 // A buffer is backed by an IOSurface when its attributes contain
-// kCVPixelBufferIOSurfacePropertiesKey (also with an empty dictionary) or when it is created
+// kCVPixelBufferIOSurfacePropertiesKey (also with an empty dictionary) or
+// kCVPixelBufferMetalCompatibilityKey = true (as on macOS 27), or when it is created
 // with CVPixelBufferCreateWithIOSurface; the surface then holds the pixels, which are shared
 // with other processes and with OpenGL through the surface. All other buffers are in memory.
 // Rows start on 64-byte boundaries (or the kCVPixelBufferBytesPerRowAlignmentKey value), the
@@ -368,8 +369,11 @@ CVReturn CVPixelBufferCreate(CFAllocatorRef allocator, size_t width, size_t heig
 	buffer->dataSize = total;
 
 	CFTypeRef surfaceProperties = pixelBufferAttributes ? CFDictionaryGetValue(pixelBufferAttributes, kCVPixelBufferIOSurfacePropertiesKey) : NULL;
-	if (pixelBufferAttributes && CFDictionaryContainsKey(pixelBufferAttributes, kCVPixelBufferIOSurfacePropertiesKey)) {
-		// The key makes the buffer IOSurface-backed, also with an empty dictionary.
+	CFTypeRef metalCompatible = pixelBufferAttributes ? CFDictionaryGetValue(pixelBufferAttributes, kCVPixelBufferMetalCompatibilityKey) : NULL;
+	if ((pixelBufferAttributes && CFDictionaryContainsKey(pixelBufferAttributes, kCVPixelBufferIOSurfacePropertiesKey))
+	    || (metalCompatible != NULL && CFGetTypeID(metalCompatible) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef) metalCompatible))) {
+		// The key makes the buffer IOSurface-backed, also with an empty dictionary; so does Metal
+		// compatibility (Metal textures of pixel buffers are made from their surfaces), as on macOS 27.
 		CFDictionaryRef properties = createSurfaceProperties(
 			(surfaceProperties && CFGetTypeID(surfaceProperties) == CFDictionaryGetTypeID()) ? (CFDictionaryRef) surfaceProperties : NULL,
 			buffer, format);

@@ -30,6 +30,7 @@ add_framework(VideoToolbox
         src/VTDecompressionProperties.c
         src/VTPixelRotationSession.c
         src/VTPixelTransferProperties.c
+        src/VTPixelTransferSession.c
         src/FigMetalTransferHelper.m
         src/VTSessions.c
         src/VTCompressionSession.c
