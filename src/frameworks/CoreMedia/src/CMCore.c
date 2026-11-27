@@ -27,6 +27,7 @@
 #include <CoreFoundation/CFRuntime.h>
 #include <CoreVideo/CoreVideo.h>
 #include <dispatch/dispatch.h>
+#include <Block.h>
 #include <mach/mach_time.h>
 #include <string.h>
 #include <stdlib.h>
@@ -443,6 +444,14 @@ struct opaqueCMSampleBuffer {
 	CMSampleBufferMakeDataReadyCallback makeDataReady;
 	void *makeDataReadyRefcon;
 	CMAttachmentStore bearerAttachments;
+	// CMSampleBufferInvalidate: whether it has run, and what it calls (once).
+	Boolean invalidated;
+	CMSampleBufferInvalidateCallback invalidateCallback;
+	uint64_t invalidateRefCon;
+	void *invalidateHandler; // a copied CMSampleBufferInvalidateHandler
+	// CMSampleBufferSetOutputPresentationTimeStamp: the output presentation time, when one was set.
+	Boolean hasOutputPresentationTimeStamp;
+	CMTime outputPresentationTimeStamp;
 };
 
 static void sampleBufferFinalize(CFTypeRef cf)
@@ -458,6 +467,8 @@ static void sampleBufferFinalize(CFTypeRef cf)
 		CFRelease(sbuf->attachments);
 	free(sbuf->timing);
 	free(sbuf->sizes);
+	if (sbuf->invalidateHandler != NULL)
+		_Block_release(sbuf->invalidateHandler);
 	CMAttachmentStoreRelease(&sbuf->bearerAttachments);
 }
 
@@ -604,6 +615,138 @@ CMTime CMSampleBufferGetDuration(CMSampleBufferRef sbuf)
 	for (CMItemCount i = 0; i < sbuf->numTiming; i++)
 		total = CMTimeAdd(total, sbuf->timing[i].duration);
 	return total;
+}
+
+#pragma mark - Validity, sizes and output time (macOS 27.2.1, tests/src/coremedia_sample_buffer_validity.c)
+
+// A sample buffer is valid until CMSampleBufferInvalidate, which first calls the invalidate callback or handler
+// (the buffer still valid then), then lets go of the contents: no image or data buffer, no samples, no timing.
+Boolean CMSampleBufferIsValid(CMSampleBufferRef sbuf) { return sbuf != NULL && !sbuf->invalidated; }
+
+OSStatus CMSampleBufferSetInvalidateCallback(CMSampleBufferRef sbuf, CMSampleBufferInvalidateCallback invalidateCallback,
+	uint64_t invalidateRefCon)
+{
+	if (sbuf == NULL)
+		return kCMSampleBufferError_RequiredParameterMissing;
+	if (sbuf->invalidated)
+		return kCMSampleBufferError_Invalidated;
+	// One callback or handler per buffer; macOS reports a second one with this code.
+	if (sbuf->invalidateCallback != NULL || sbuf->invalidateHandler != NULL)
+		return kCMSampleBufferError_RequiredParameterMissing;
+	struct opaqueCMSampleBuffer *mutable = (struct opaqueCMSampleBuffer *)sbuf;
+	mutable->invalidateCallback = invalidateCallback;
+	mutable->invalidateRefCon = invalidateRefCon;
+	return noErr;
+}
+
+OSStatus CMSampleBufferSetInvalidateHandler(CMSampleBufferRef sbuf, CMSampleBufferInvalidateHandler invalidateHandler)
+{
+	if (sbuf == NULL || invalidateHandler == NULL)
+		return kCMSampleBufferError_RequiredParameterMissing;
+	if (sbuf->invalidated)
+		return kCMSampleBufferError_Invalidated;
+	if (sbuf->invalidateCallback != NULL || sbuf->invalidateHandler != NULL)
+		return kCMSampleBufferError_RequiredParameterMissing;
+	((struct opaqueCMSampleBuffer *)sbuf)->invalidateHandler = _Block_copy(invalidateHandler);
+	return noErr;
+}
+
+OSStatus CMSampleBufferInvalidate(CMSampleBufferRef sbuf)
+{
+	if (sbuf == NULL)
+		return kCMSampleBufferError_RequiredParameterMissing;
+	if (sbuf->invalidated)
+		return kCMSampleBufferError_Invalidated;
+	struct opaqueCMSampleBuffer *mutable = (struct opaqueCMSampleBuffer *)sbuf;
+	if (mutable->invalidateCallback != NULL)
+		mutable->invalidateCallback(sbuf, mutable->invalidateRefCon);
+	if (mutable->invalidateHandler != NULL)
+		((CMSampleBufferInvalidateHandler)mutable->invalidateHandler)(sbuf);
+	mutable->invalidated = true;
+	if (mutable->dataBuffer != NULL) {
+		CFRelease(mutable->dataBuffer);
+		mutable->dataBuffer = NULL;
+	}
+	if (mutable->imageBuffer != NULL) {
+		CFRelease(mutable->imageBuffer);
+		mutable->imageBuffer = NULL;
+	}
+	mutable->numSamples = 0;
+	mutable->numTiming = 0;
+	mutable->numSizes = 0;
+	mutable->hasOutputPresentationTimeStamp = false;
+	return noErr;
+}
+
+// Nothing here makes data that can fail; a status is only written when it did.
+Boolean CMSampleBufferHasDataFailed(CMSampleBufferRef sbuf, OSStatus *statusOut)
+{
+	(void)sbuf;
+	(void)statusOut;
+	return false;
+}
+
+// The size of a sample: from the size array (one entry stands for every sample), 0 for an image buffer, a
+// sample past the end or a buffer without sizes.
+size_t CMSampleBufferGetSampleSize(CMSampleBufferRef sbuf, CMItemIndex sampleIndex)
+{
+	if (sbuf == NULL || sampleIndex < 0 || sampleIndex >= sbuf->numSamples || sbuf->numSizes == 0)
+		return 0;
+	return sbuf->numSizes == 1 ? sbuf->sizes[0] : (sampleIndex < sbuf->numSizes ? sbuf->sizes[sampleIndex] : 0);
+}
+
+OSStatus CMSampleBufferGetSampleSizeArray(CMSampleBufferRef sbuf, CMItemCount sizeArrayEntries, size_t *sizeArrayOut,
+	CMItemCount *sizeArrayEntriesNeededOut)
+{
+	if (sbuf == NULL)
+		return kCMSampleBufferError_RequiredParameterMissing;
+	if (sizeArrayEntriesNeededOut != NULL)
+		*sizeArrayEntriesNeededOut = sbuf->numSizes;
+	if (sbuf->numSizes == 0)
+		return kCMSampleBufferError_BufferHasNoSampleSizes;
+	if (sizeArrayOut != NULL) {
+		if (sizeArrayEntries < sbuf->numSizes)
+			return kCMSampleBufferError_ArrayTooSmall;
+		memcpy(sizeArrayOut, sbuf->sizes, (size_t)sbuf->numSizes * sizeof(size_t));
+	}
+	return noErr;
+}
+
+// The bytes of all samples: the image buffer's data size, or the sum of the sample sizes.
+size_t CMSampleBufferGetTotalSampleSize(CMSampleBufferRef sbuf)
+{
+	if (sbuf == NULL)
+		return 0;
+	if (sbuf->imageBuffer != NULL)
+		return CFGetTypeID(sbuf->imageBuffer) == CVPixelBufferGetTypeID() ? CVPixelBufferGetDataSize(sbuf->imageBuffer) : 0;
+	if (sbuf->numSizes == 1)
+		return sbuf->sizes[0] * (size_t)sbuf->numSamples;
+	size_t total = 0;
+	for (CMItemCount i = 0; i < sbuf->numSizes; i++)
+		total += sbuf->sizes[i];
+	return total;
+}
+
+// The output presentation time is the presentation time unless one was set.
+CMTime CMSampleBufferGetOutputPresentationTimeStamp(CMSampleBufferRef sbuf)
+{
+	if (sbuf == NULL)
+		return kCMTimeInvalid;
+	if (sbuf->hasOutputPresentationTimeStamp)
+		return sbuf->outputPresentationTimeStamp;
+	return CMSampleBufferGetPresentationTimeStamp(sbuf);
+}
+
+OSStatus CMSampleBufferSetOutputPresentationTimeStamp(CMSampleBufferRef sbuf, CMTime outputPresentationTimeStamp)
+{
+	if (sbuf == NULL)
+		return kCMSampleBufferError_RequiredParameterMissing;
+	if (sbuf->invalidated)
+		return kCMSampleBufferError_Invalidated;
+	struct opaqueCMSampleBuffer *mutable = (struct opaqueCMSampleBuffer *)sbuf;
+	mutable->hasOutputPresentationTimeStamp = true;
+	mutable->outputPresentationTimeStamp = outputPresentationTimeStamp;
+	return noErr;
 }
 
 CFArrayRef CMSampleBufferGetSampleAttachmentsArray(CMSampleBufferRef sbuf, Boolean createIfNecessary)

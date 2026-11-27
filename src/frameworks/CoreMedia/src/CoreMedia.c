@@ -776,23 +776,8 @@ void* CMSampleBufferGetOutputDuration(void) {
     return NULL;
 }
 
-void* CMSampleBufferGetOutputPresentationTimeStamp(void) {
-    if (verbose) puts("STUB: CMSampleBufferGetOutputPresentationTimeStamp called");
-    return NULL;
-}
-
 void* CMSampleBufferGetOutputSampleTimingInfoArray(void) {
     if (verbose) puts("STUB: CMSampleBufferGetOutputSampleTimingInfoArray called");
-    return NULL;
-}
-
-void* CMSampleBufferGetSampleSize(void) {
-    if (verbose) puts("STUB: CMSampleBufferGetSampleSize called");
-    return NULL;
-}
-
-void* CMSampleBufferGetSampleSizeArray(void) {
-    if (verbose) puts("STUB: CMSampleBufferGetSampleSizeArray called");
     return NULL;
 }
 
@@ -803,26 +788,6 @@ void* CMSampleBufferGetSampleTimingInfo(void) {
 
 void* CMSampleBufferGetSampleTimingInfoArray(void) {
     if (verbose) puts("STUB: CMSampleBufferGetSampleTimingInfoArray called");
-    return NULL;
-}
-
-void* CMSampleBufferGetTotalSampleSize(void) {
-    if (verbose) puts("STUB: CMSampleBufferGetTotalSampleSize called");
-    return NULL;
-}
-
-void* CMSampleBufferHasDataFailed(void) {
-    if (verbose) puts("STUB: CMSampleBufferHasDataFailed called");
-    return NULL;
-}
-
-void* CMSampleBufferInvalidate(void) {
-    if (verbose) puts("STUB: CMSampleBufferInvalidate called");
-    return NULL;
-}
-
-void* CMSampleBufferIsValid(void) {
-    if (verbose) puts("STUB: CMSampleBufferIsValid called");
     return NULL;
 }
 
@@ -843,21 +808,6 @@ void* CMSampleBufferSetDataFailed(void) {
 
 void* CMSampleBufferSetDataReady(void) {
     if (verbose) puts("STUB: CMSampleBufferSetDataReady called");
-    return NULL;
-}
-
-void* CMSampleBufferSetInvalidateCallback(void) {
-    if (verbose) puts("STUB: CMSampleBufferSetInvalidateCallback called");
-    return NULL;
-}
-
-void* CMSampleBufferSetInvalidateHandler(void) {
-    if (verbose) puts("STUB: CMSampleBufferSetInvalidateHandler called");
-    return NULL;
-}
-
-void* CMSampleBufferSetOutputPresentationTimeStamp(void) {
-    if (verbose) puts("STUB: CMSampleBufferSetOutputPresentationTimeStamp called");
     return NULL;
 }
 
