@@ -28,6 +28,13 @@ __BEGIN_DECLS
 // Keys of a pixel format description dictionary
 CV_EXPORT const CFStringRef kCVPixelFormatConstant; // CFNumber, the OSType of the format
 CV_EXPORT const CFStringRef kCVPixelFormatComponentRange; // one of the ranges below
+CV_EXPORT const CFStringRef kCVPixelFormatContainsRGB; // CFBoolean
+CV_EXPORT const CFStringRef kCVPixelFormatContainsYCbCr; // CFBoolean
+CV_EXPORT const CFStringRef kCVPixelFormatContainsAlpha; // CFBoolean
+CV_EXPORT const CFStringRef kCVPixelFormatPlanes; // CFArray of plane dictionaries, for planar formats
+CV_EXPORT const CFStringRef kCVPixelFormatBitsPerBlock; // CFNumber
+CV_EXPORT const CFStringRef kCVPixelFormatHorizontalSubsampling; // CFNumber, when greater than 1
+CV_EXPORT const CFStringRef kCVPixelFormatVerticalSubsampling; // CFNumber, when greater than 1
 
 CV_EXPORT const CFStringRef kCVPixelFormatComponentRange_VideoRange;
 CV_EXPORT const CFStringRef kCVPixelFormatComponentRange_FullRange;

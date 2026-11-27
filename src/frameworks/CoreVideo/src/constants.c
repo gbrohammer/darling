@@ -77,6 +77,13 @@ const CFStringRef kCVImageBufferCleanApertureVerticalOffsetKey = CFSTR("Vertical
 // the constants' names and are to be confirmed by printing the constants on macOS.
 const CFStringRef kCVPixelFormatConstant = CFSTR("PixelFormat");
 const CFStringRef kCVPixelFormatComponentRange = CFSTR("ComponentRange");
+const CFStringRef kCVPixelFormatContainsRGB = CFSTR("ContainsRGB");
+const CFStringRef kCVPixelFormatContainsYCbCr = CFSTR("ContainsYCbCr");
+const CFStringRef kCVPixelFormatContainsAlpha = CFSTR("ContainsAlpha");
+const CFStringRef kCVPixelFormatPlanes = CFSTR("Planes");
+const CFStringRef kCVPixelFormatBitsPerBlock = CFSTR("BitsPerBlock");
+const CFStringRef kCVPixelFormatHorizontalSubsampling = CFSTR("HorizontalSubsampling");
+const CFStringRef kCVPixelFormatVerticalSubsampling = CFSTR("VerticalSubsampling");
 const CFStringRef kCVPixelFormatComponentRange_VideoRange = CFSTR("VideoRange");
 const CFStringRef kCVPixelFormatComponentRange_FullRange = CFSTR("FullRange");
 const CFStringRef kCVPixelFormatComponentRange_WideRange = CFSTR("WideRange");

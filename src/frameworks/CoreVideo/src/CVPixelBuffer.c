@@ -147,24 +147,84 @@ static CFStringRef componentRangeForType(OSType type)
 	}
 }
 
+// What the components of a format are, as its name in CVPixelBuffer.h states it.
+enum { kTraitRGB = 1, kTraitYCbCr = 2, kTraitAlpha = 4 };
+static int traitsForType(OSType type)
+{
+	switch (type) {
+	case 0x00000020: case 'BGRA': case 'RGBA': case 'ABGR': case 'RGhA':
+		return kTraitRGB | kTraitAlpha;
+	case 0x00000018: case '24BG':
+		return kTraitRGB;
+	case '2vuy': case 'yuvs': case '420v': case '420f': case '422v': case '422f': case 'y420':
+		return kTraitYCbCr;
+	default: // indexed and one-component formats: neither
+		return 0;
+	}
+}
+
+static void setNumber(CFMutableDictionaryRef dictionary, CFStringRef key, int32_t value)
+{
+	CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &value);
+	if (number) {
+		CFDictionarySetValue(dictionary, key, number);
+		CFRelease(number);
+	}
+}
+
+// Bits per block, with a block of one element (a pixel, or a Cb/Cr pair of a chroma plane),
+// and the subsampling of the plane.
+static void describePlane(CFMutableDictionaryRef dictionary, const struct __CVFormat* format, size_t plane)
+{
+	setNumber(dictionary, kCVPixelFormatBitsPerBlock, (int32_t) (format->bytesPerElement[plane] * 8));
+	if (format->horizontalSubsampling[plane] > 1)
+		setNumber(dictionary, kCVPixelFormatHorizontalSubsampling, (int32_t) format->horizontalSubsampling[plane]);
+	if (format->verticalSubsampling[plane] > 1)
+		setNumber(dictionary, kCVPixelFormatVerticalSubsampling, (int32_t) format->verticalSubsampling[plane]);
+}
+
 // Describes the formats this CoreVideo can create (the table above); others are unknown.
 CFDictionaryRef CVPixelFormatDescriptionCreateWithPixelFormatType(CFAllocatorRef allocator, OSType pixelFormat)
 {
-	if (formatForType(pixelFormat) == NULL)
+	const struct __CVFormat* format = formatForType(pixelFormat);
+	if (format == NULL)
 		return NULL;
 	CFMutableDictionaryRef description = CFDictionaryCreateMutable(allocator, 0,
 		&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	if (description == NULL)
 		return NULL;
-	int32_t constant = (int32_t) pixelFormat;
-	CFNumberRef number = CFNumberCreate(allocator, kCFNumberSInt32Type, &constant);
-	if (number) {
-		CFDictionarySetValue(description, kCVPixelFormatConstant, number);
-		CFRelease(number);
-	}
+	setNumber(description, kCVPixelFormatConstant, (int32_t) pixelFormat);
+
+	int traits = traitsForType(pixelFormat);
+	if (traits & kTraitRGB)
+		CFDictionarySetValue(description, kCVPixelFormatContainsRGB, kCFBooleanTrue);
+	if (traits & kTraitYCbCr)
+		CFDictionarySetValue(description, kCVPixelFormatContainsYCbCr, kCFBooleanTrue);
+	if (traits & (kTraitRGB | kTraitYCbCr))
+		CFDictionarySetValue(description, kCVPixelFormatContainsAlpha, (traits & kTraitAlpha) ? kCFBooleanTrue : kCFBooleanFalse);
 	CFStringRef range = componentRangeForType(pixelFormat);
 	if (range)
 		CFDictionarySetValue(description, kCVPixelFormatComponentRange, range);
+
+	// A planar format describes each plane in an array; a single-plane format describes itself.
+	if (format->planeCount == 0) {
+		describePlane(description, format, 0);
+	} else {
+		CFMutableArrayRef planes = CFArrayCreateMutable(allocator, (CFIndex) format->planeCount, &kCFTypeArrayCallBacks);
+		for (size_t i = 0; planes && i < format->planeCount; i++) {
+			CFMutableDictionaryRef plane = CFDictionaryCreateMutable(allocator, 0,
+				&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+			if (plane == NULL)
+				continue;
+			describePlane(plane, format, i);
+			CFArrayAppendValue(planes, plane);
+			CFRelease(plane);
+		}
+		if (planes) {
+			CFDictionarySetValue(description, kCVPixelFormatPlanes, planes);
+			CFRelease(planes);
+		}
+	}
 	return description;
 }
 
