@@ -129,7 +129,7 @@
 	url = https://github.com/darlinghq/darling-file.git
 [submodule "src/external/corecrypto"]
 	path = src/external/corecrypto
-	url = https://github.com/darlinghq/darling-corecrypto.git
+	url = https://github.com/gbrohammer/darling-corecrypto.git
 [submodule "src/external/ruby"]
 	path = src/external/ruby
 	url = https://github.com/darlinghq/darling-ruby.git
