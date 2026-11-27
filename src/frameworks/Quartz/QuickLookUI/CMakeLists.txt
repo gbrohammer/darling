@@ -25,6 +25,7 @@ add_framework(QuickLookUI
 
 	SOURCES
 		src/QLPreviewItem.m
+		src/QLPreviewMenuItem.m
 		src/QLPreviewPanel.m
 		src/QLPreviewView.m
 
