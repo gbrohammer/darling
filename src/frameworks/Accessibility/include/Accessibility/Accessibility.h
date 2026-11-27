@@ -17,8 +17,8 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#ifndef _ACCESSIBILITY_H_
-#define _ACCESSIBILITY_H_
+#ifndef _ACCESSIBILITY_FRAMEWORK_ACCESSIBILITY_H_
+#define _ACCESSIBILITY_FRAMEWORK_ACCESSIBILITY_H_
 
 #import <Accessibility/AXFoundation.h>
 #import <Accessibility/AXCustomContent.h>
