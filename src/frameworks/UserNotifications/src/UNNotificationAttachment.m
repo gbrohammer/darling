@@ -18,6 +18,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <UserNotifications/UNError.h>
 #import <UserNotifications/UNNotificationAttachment.h>
 
 NSString *const UNNotificationAttachmentOptionsTypeHintKey = @"typeHint";
@@ -40,7 +41,7 @@ NSString *const UNNotificationAttachmentOptionsTypeHintKey = @"typeHint";
 {
     if (URL == nil) {
         if (error) {
-            *error = [NSError errorWithDomain:@"UNErrorDomain" code:1 userInfo:nil];
+            *error = [NSError errorWithDomain:UNErrorDomain code:1 userInfo:nil];
         }
         return nil;
     }

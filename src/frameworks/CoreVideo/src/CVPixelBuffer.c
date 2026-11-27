@@ -508,6 +508,23 @@ size_t CVPixelBufferGetBytesPerRow(CVPixelBufferRef buffer)
 	return buffer ? buffer->planes[0].bytesPerRow : 0;
 }
 
+// Darling's buffers have no extended pixels around the image (padding kept for filters that
+// read past the edges), so there are none on any side; macOS 27.2.1 gives the same for a
+// buffer created without kCVPixelBufferExtendedPixels*Key attributes.
+void CVPixelBufferGetExtendedPixels(CVPixelBufferRef buffer, size_t* extraColumnsOnLeft, size_t* extraColumnsOnRight,
+	size_t* extraRowsOnTop, size_t* extraRowsOnBottom)
+{
+	(void) buffer;
+	if (extraColumnsOnLeft)
+		*extraColumnsOnLeft = 0;
+	if (extraColumnsOnRight)
+		*extraColumnsOnRight = 0;
+	if (extraRowsOnTop)
+		*extraRowsOnTop = 0;
+	if (extraRowsOnBottom)
+		*extraRowsOnBottom = 0;
+}
+
 OSType CVPixelBufferGetPixelFormatType(CVPixelBufferRef buffer)
 {
 	return buffer ? buffer->pixelFormat : 0;

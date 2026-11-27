@@ -21,6 +21,10 @@
 #include <UserNotifications/UserNotifications.h>
 #include <stdlib.h>
 #include <stdio.h>
+#import <UserNotifications/UNError.h>
+
+// As observed on macOS 27.2.1.
+NSErrorDomain const UNErrorDomain = @"UNErrorDomain";
 
 static int verbose = 0;
 

@@ -45,6 +45,7 @@
 #import <AVFAudio/AVAudioUnitReverb.h>
 #import <AVFAudio/AVAudioUnitTimePitch.h>
 #import <AVFAudio/AVAudioConnectionPoint.h>
+#import <AVFAudio/AVAudioApplication.h>
 #import <AVFAudio/AVAudioBuffer.h>
 #import <AVFAudio/AVAudioPCMBuffer.h>
 #import <AVFAudio/AVAudioCompressedBuffer.h>

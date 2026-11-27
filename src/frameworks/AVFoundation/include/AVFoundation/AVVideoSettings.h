@@ -14,3 +14,11 @@ extern NSString *const AVVideoWidthKey;
 
 extern NSString *const AVVideoScalingModeKey;
 extern NSString *const AVVideoScalingModeResizeAspectFill;
+
+typedef NSString *AVVideoCodecType NS_TYPED_EXTENSIBLE_ENUM;
+extern AVVideoCodecType const AVVideoCodecTypeH264;
+
+extern NSString *const AVVideoAllowFrameReorderingKey;
+extern NSString *const AVVideoExpectedSourceFrameRateKey;
+extern NSString *const AVVideoProfileLevelKey;
+extern NSString *const AVVideoProfileLevelH264BaselineAutoLevel;

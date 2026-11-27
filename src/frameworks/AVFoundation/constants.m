@@ -72,6 +72,12 @@ NSString *const AVVideoCompressionPropertiesKey = @"AVVideoCompressionProperties
 NSString *const AVVideoHeightKey = @"AVVideoHeightKey";
 NSString *const AVVideoMaxKeyFrameIntervalKey = @"MaxKeyFrameInterval";
 NSString *const AVVideoWidthKey = @"AVVideoWidthKey";
+// Values observed on macOS 27.2.1.
+NSString *const AVVideoCodecTypeH264 = @"avc1";
+NSString *const AVVideoAllowFrameReorderingKey = @"AllowFrameReordering";
+NSString *const AVVideoExpectedSourceFrameRateKey = @"ExpectedFrameRate";
+NSString *const AVVideoProfileLevelKey = @"ProfileLevel";
+NSString *const AVVideoProfileLevelH264BaselineAutoLevel = @"H264_Baseline_AutoLevel";
 
 NSString *const AVVideoScalingModeKey = @"AVVideoScalingModeKey";
 NSString *const AVVideoScalingModeResizeAspectFill = @"AVVideoScalingModeResizeAspectFill";

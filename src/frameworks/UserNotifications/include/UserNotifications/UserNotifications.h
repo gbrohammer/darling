@@ -24,6 +24,7 @@
 #import <Foundation/Foundation.h>
 
 #import <UserNotifications/BSXPCCoding.h>
+#import <UserNotifications/UNError.h>
 #import <UserNotifications/NSExtensionRequestHandling.h>
 #import <UserNotifications/NSXPCListenerDelegate.h>
 #import <UserNotifications/UNNotificationAttachmentThumbnailOptions.h>

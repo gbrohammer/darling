@@ -19,6 +19,7 @@ add_framework(AVFAudio
 
 	SOURCES
 		src/AVFAudio.m
+		src/AVAudioApplication.m
         src/AVAudioIONode.m
         src/AVAudioOutputNode.m
         src/AVAudioInputNode.m

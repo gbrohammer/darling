@@ -209,6 +209,12 @@ typedef NS_ENUM(NSInteger, MLComputeUnits) {
 @property (readonly, nonatomic) NSDictionary<NSString *, MLFeatureDescription *> *trainingInputDescriptionsByName;
 @end
 
+// A model in memory or on disk, from which MLModel can load (macOS 14).
+@interface MLModelAsset : NSObject
++ (nullable instancetype)modelAssetWithSpecificationData:(NSData *)specificationData error:(NSError **)error;
++ (nullable instancetype)modelAssetWithURL:(NSURL *)compiledModelURL error:(NSError **)error;
+@end
+
 @interface MLModel : NSObject
 @property (readonly, nonatomic) MLModelDescription *modelDescription;
 @property (readonly, nonatomic) MLModelConfiguration *configuration;

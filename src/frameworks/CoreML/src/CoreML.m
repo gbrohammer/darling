@@ -772,6 +772,24 @@ static void completeLater(void (^handler)(id, NSError *))
 	});
 }
 
+// Models cannot be loaded in Darling, so neither can model assets: both factories fail
+// as MLModel's loading does.
+@implementation MLModelAsset
+
++ (instancetype)modelAssetWithSpecificationData:(NSData *)specificationData error:(NSError **)error
+{
+	failWithError(error, MLModelErrorGeneric, kUnavailableDescription);
+	return nil;
+}
+
++ (instancetype)modelAssetWithURL:(NSURL *)compiledModelURL error:(NSError **)error
+{
+	failWithError(error, MLModelErrorGeneric, kUnavailableDescription);
+	return nil;
+}
+
+@end
+
 @implementation MLModel {
 	MLModelDescription *_modelDescription;
 	MLModelConfiguration *_configuration;
