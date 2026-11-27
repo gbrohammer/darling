@@ -54,11 +54,10 @@
 // How long the user has to answer an unlock prompt.
 #define PROMPT_TIMEOUT_SECONDS 300
 
-static const char *const ITEM_LABEL = "Darling keychain key";
-static const char *const ATTRIBUTES[][2] = {
-	{ "application", "darling" },
-	{ "type", "keychain-kek" },
-};
+// Darling's items are told apart by these attributes: application=darling, type=<what>.
+static const char *const ATTRIBUTE_APPLICATION = "darling";
+static const char *const KEK_TYPE = "keychain-kek";
+static const char *const KEK_LABEL = "Darling keychain key";
 
 // RFC 2409 section 6.2, the second Oakley group (1024-bit MODP), generator 2.
 static const uint8_t DH_PRIME[128] = {
@@ -77,6 +76,8 @@ struct ss_session {
 	DBusConnection *connection;
 	char *path;       // the session object
 	uint8_t key[16];  // AES key agreed with the service
+	const char *type;  // the item's type attribute
+	const char *label; // the label of an item this session creates
 };
 
 static void secure_zero(void *p, size_t n)
@@ -210,15 +211,19 @@ static ssize_t read_bytes(const struct darling_dbus *api, DBusMessageIter *iter,
 	return (ssize_t) length;
 }
 
-static bool append_attributes(const struct darling_dbus *api, DBusMessageIter *iter)
+static bool append_attributes(const struct darling_dbus *api, DBusMessageIter *iter, const char *type)
 {
+	const char *attributes[][2] = {
+		{ "application", ATTRIBUTE_APPLICATION },
+		{ "type", type },
+	};
 	DBusMessageIter dict, entry;
 	if (!api->message_iter_open_container(iter, DBUS_TYPE_ARRAY, "{ss}", &dict))
 		return false;
-	for (size_t i = 0; i < sizeof(ATTRIBUTES) / sizeof(ATTRIBUTES[0]); i++) {
+	for (size_t i = 0; i < sizeof(attributes) / sizeof(attributes[0]); i++) {
 		if (!api->message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, NULL, &entry)
-		    || !api->message_iter_append_basic(&entry, DBUS_TYPE_STRING, &ATTRIBUTES[i][0])
-		    || !api->message_iter_append_basic(&entry, DBUS_TYPE_STRING, &ATTRIBUTES[i][1])
+		    || !api->message_iter_append_basic(&entry, DBUS_TYPE_STRING, &attributes[i][0])
+		    || !api->message_iter_append_basic(&entry, DBUS_TYPE_STRING, &attributes[i][1])
 		    || !api->message_iter_close_container(&dict, &entry))
 			return false;
 	}
@@ -479,7 +484,7 @@ static char *find_item(struct ss_session *s, bool *locked)
 		return NULL;
 	DBusMessageIter args;
 	s->api->message_iter_init_append(message, &args);
-	if (!append_attributes(s->api, &args)) {
+	if (!append_attributes(s->api, &args, s->type)) {
 		s->api->message_unref(message);
 		return NULL;
 	}
@@ -598,13 +603,13 @@ static bool create_item(struct ss_session *s, const uint8_t *key)
 		&& api->message_iter_open_container(&properties, DBUS_TYPE_DICT_ENTRY, NULL, &entry)
 		&& api->message_iter_append_basic(&entry, DBUS_TYPE_STRING, &label_key)
 		&& api->message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "s", &variant)
-		&& api->message_iter_append_basic(&variant, DBUS_TYPE_STRING, &ITEM_LABEL)
+		&& api->message_iter_append_basic(&variant, DBUS_TYPE_STRING, &s->label)
 		&& api->message_iter_close_container(&entry, &variant)
 		&& api->message_iter_close_container(&properties, &entry)
 		&& api->message_iter_open_container(&properties, DBUS_TYPE_DICT_ENTRY, NULL, &entry)
 		&& api->message_iter_append_basic(&entry, DBUS_TYPE_STRING, &attributes_key)
 		&& api->message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "a{ss}", &variant)
-		&& append_attributes(api, &variant)
+		&& append_attributes(api, &variant, s->type)
 		&& api->message_iter_close_container(&entry, &variant)
 		&& api->message_iter_close_container(&properties, &entry)
 		&& api->message_iter_close_container(&args, &properties)
@@ -644,7 +649,12 @@ static bool create_item(struct ss_session *s, const uint8_t *key)
 
 int aks_secret_service_get_key(uint8_t *key, const uint8_t *candidate)
 {
-	struct ss_session s = { 0 };
+	return aks_secret_service_get_secret(KEK_TYPE, KEK_LABEL, key, candidate);
+}
+
+int aks_secret_service_get_secret(const char *type, const char *label, uint8_t *key, const uint8_t *candidate)
+{
+	struct ss_session s = { .type = type, .label = label };
 	s.api = darling_dbus_get(0);
 	if (s.api == NULL) {
 		os_log_error(OS_LOG_DEFAULT, "aks: cannot load Darling's libdbus wrapper (" DARLING_DBUS_WRAPPER_PATH ")");
@@ -679,7 +689,7 @@ int aks_secret_service_get_key(uint8_t *key, const uint8_t *candidate)
 			locked = false;
 			item = find_item(&s, &locked);
 			if (item != NULL && !locked && get_secret(&s, item, key) && memcmp(key, fresh, sizeof(fresh)) == 0) {
-				os_log(OS_LOG_DEFAULT, "aks: stored the keychain key in the desktop's secret store");
+				os_log(OS_LOG_DEFAULT, "aks: stored \"%{public}s\" in the desktop's secret store", label);
 				result = AKS_SS_OK;
 			}
 		}

@@ -22,6 +22,10 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define AKS_SS_KEY_SIZE 32
 
 enum {
@@ -42,5 +46,14 @@ enum {
  * prompt and wait for the user. Not thread-safe; the caller serializes.
  */
 int aks_secret_service_get_key(uint8_t *key, const uint8_t *candidate);
+
+// The same for any of Darling's secrets of AKS_SS_KEY_SIZE bytes, told apart by `type`
+// (the item's type attribute; application is "darling"), stored under `label` when it is
+// created. For C++ callers too.
+int aks_secret_service_get_secret(const char *type, const char *label, uint8_t *secret, const uint8_t *candidate);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
