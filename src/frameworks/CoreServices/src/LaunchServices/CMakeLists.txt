@@ -48,3 +48,14 @@ add_framework(LaunchServices
 )
 
 add_subdirectory(launchservicesd)
+
+# Programs built against the macOS SDK bind NSUserActivity to CoreServices, which on
+# macOS exports it through LaunchServices. Darling implements the class in Foundation, so
+# LaunchServices re-exports Foundation's class instead of defining a second one. The
+# names are those of the Objective-C 2 runtime (x86_64, arm64); i386 has no such symbols.
+foreach(arch x86_64 arm64)
+	if (arch IN_LIST DARLING_ARCHS)
+		set_property(TARGET LaunchServices APPEND_STRING PROPERTY LINK_FLAGS
+			" -Xarch_${arch} -Wl,-reexported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/reexport_foundation_objc2.exp")
+	endif()
+endforeach()
