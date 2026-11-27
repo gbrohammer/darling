@@ -42,6 +42,19 @@ const CFStringRef kVTVideoEncoderList_CodecType = CFSTR("CodecType");
 const CFStringRef kVTVideoEncoderList_EncoderName = CFSTR("EncoderName");
 const CFStringRef kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder = CFSTR("EnableHardwareAcceleratedVideoEncoder");
 const CFStringRef kVTPixelTransferPropertyKey_RealTime = CFSTR("RealTime");
+const CFStringRef kVTCompressionPropertyKey_ContentLightLevelInfo = CFSTR("ContentLightLevelInfo");
+const CFStringRef kVTCompressionPropertyKey_HDRMetadataInsertionMode = CFSTR("HDRMetadataInsertionMode");
+const CFStringRef kVTHDRMetadataInsertionMode_None = CFSTR("None");
+const CFStringRef kVTHDRMetadataInsertionMode_Auto = CFSTR("Auto");
+const CFStringRef kVTCompressionPropertyKey_OutputBitDepth = CFSTR("OutputBitDepth");
+const CFStringRef kVTCompressionPropertyKey_PixelTransferProperties = CFSTR("PixelTransferProperties");
+const CFStringRef kVTCompressionPropertyKey_ReferenceBufferCount = CFSTR("ReferenceBufferCount");
+const CFStringRef kVTProfileLevel_HEVC_Main42210_AutoLevel = CFSTR("HEVC_Main42210_AutoLevel");
+const CFStringRef kVTCompressionPropertyKey_CalculateMeanSquaredError = CFSTR("CalculateMeanSquaredError");
+const CFStringRef kVTSampleAttachmentKey_QualityMetrics = CFSTR("QualityMetrics");
+const CFStringRef kVTSampleAttachmentQualityMetricsKey_LumaMeanSquaredError = CFSTR("LumaMeanSquaredError");
+const CFStringRef kVTSampleAttachmentQualityMetricsKey_ChromaBlueMeanSquaredError = CFSTR("ChromaBlueMeanSquaredError");
+const CFStringRef kVTSampleAttachmentQualityMetricsKey_ChromaRedMeanSquaredError = CFSTR("ChromaRedMeanSquaredError");
 
 static int verbose = 0;
 

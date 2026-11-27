@@ -89,6 +89,7 @@ MP_EXTERN NSString *const MPNowPlayingInfoPropertyChapterNumber;
 MP_EXTERN NSString *const MPNowPlayingInfoPropertyChapterCount;
 MP_EXTERN NSString *const MPNowPlayingInfoPropertyIsLiveStream;
 MP_EXTERN NSString *const MPNowPlayingInfoPropertyAssetURL;
+MP_EXTERN NSString *const MPNowPlayingInfoPropertyCurrentPlaybackDate;
 
 @interface MPMediaItemArtwork : NSObject {
     NSImage *_image;

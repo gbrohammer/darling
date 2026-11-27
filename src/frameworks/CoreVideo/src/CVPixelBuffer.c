@@ -134,6 +134,40 @@ static const struct __CVFormat* formatForType(OSType type)
 	return NULL;
 }
 
+// The component range of the YCbCr formats, as their names in CVPixelBuffer.h give it.
+static CFStringRef componentRangeForType(OSType type)
+{
+	switch (type) {
+	case '420v': case '422v': case 'x420': case 'x422': case 'x444':
+		return kCVPixelFormatComponentRange_VideoRange;
+	case '420f': case '422f': case 'f420': case 'yuvf': case 'xf20': case 'xf22': case 'xf44':
+		return kCVPixelFormatComponentRange_FullRange;
+	default:
+		return NULL;
+	}
+}
+
+// Describes the formats this CoreVideo can create (the table above); others are unknown.
+CFDictionaryRef CVPixelFormatDescriptionCreateWithPixelFormatType(CFAllocatorRef allocator, OSType pixelFormat)
+{
+	if (formatForType(pixelFormat) == NULL)
+		return NULL;
+	CFMutableDictionaryRef description = CFDictionaryCreateMutable(allocator, 0,
+		&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	if (description == NULL)
+		return NULL;
+	int32_t constant = (int32_t) pixelFormat;
+	CFNumberRef number = CFNumberCreate(allocator, kCFNumberSInt32Type, &constant);
+	if (number) {
+		CFDictionarySetValue(description, kCVPixelFormatConstant, number);
+		CFRelease(number);
+	}
+	CFStringRef range = componentRangeForType(pixelFormat);
+	if (range)
+		CFDictionarySetValue(description, kCVPixelFormatComponentRange, range);
+	return description;
+}
+
 static size_t alignUp(size_t value, size_t alignment)
 {
 	return (value + alignment - 1) / alignment * alignment;
@@ -664,6 +698,16 @@ CFTypeRef CVBufferGetAttachment(CVBufferRef buffer, CFStringRef key, CVAttachmen
 	CFTypeRef value = findAttachmentLocked(buffer, key, attachmentMode);
 	pthread_mutex_unlock(&attachmentLock);
 	return value;
+}
+
+Boolean CVBufferHasAttachment(CVBufferRef buffer, CFStringRef key)
+{
+	if (!buffer || !key)
+		return false;
+	pthread_mutex_lock(&attachmentLock);
+	Boolean found = findAttachmentLocked(buffer, key, NULL) != NULL;
+	pthread_mutex_unlock(&attachmentLock);
+	return found;
 }
 
 CFTypeRef CVBufferCopyAttachment(CVBufferRef buffer, CFStringRef key, CVAttachmentMode* attachmentMode)

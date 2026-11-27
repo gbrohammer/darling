@@ -257,6 +257,18 @@ void* MIDIEntityGetSource(void)
     return NULL;
 }
 
+void* MIDIEventListAdd(void)
+{
+    if (verbose) puts("STUB: MIDIEventListAdd called");
+    return NULL;
+}
+
+void* MIDIEventListInit(void)
+{
+    if (verbose) puts("STUB: MIDIEventListInit called");
+    return NULL;
+}
+
 void* MIDIExternalDeviceCreate(void)
 {
     if (verbose) puts("STUB: MIDIExternalDeviceCreate called");
@@ -356,6 +368,12 @@ void* MIDIInputPortCreate(void)
 void* MIDIInputPortCreateWithBlock(void)
 {
     if (verbose) puts("STUB: MIDIInputPortCreateWithBlock called");
+    return NULL;
+}
+
+void* MIDIInputPortCreateWithProtocol(void)
+{
+    if (verbose) puts("STUB: MIDIInputPortCreateWithProtocol called");
     return NULL;
 }
 
@@ -476,6 +494,12 @@ void* MIDIRestart(void)
 void* MIDISend(void)
 {
     if (verbose) puts("STUB: MIDISend called");
+    return NULL;
+}
+
+void* MIDISendEventList(void)
+{
+    if (verbose) puts("STUB: MIDISendEventList called");
     return NULL;
 }
 

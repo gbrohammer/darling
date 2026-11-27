@@ -99,4 +99,22 @@ VT_EXPORT CFStringRef const kVTProfileLevel_HEVC_Main10_AutoLevel;
 // CFData, 24 bytes (the layout of the mastering display colour volume format description extension).
 VT_EXPORT CFStringRef const kVTCompressionPropertyKey_MasteringDisplayColorVolume;
 
+// HDR metadata (CFData, the content light level info extension) and when the encoder inserts it.
+VT_EXPORT CFStringRef const kVTCompressionPropertyKey_ContentLightLevelInfo;
+VT_EXPORT CFStringRef const kVTCompressionPropertyKey_HDRMetadataInsertionMode;
+VT_EXPORT CFStringRef const kVTHDRMetadataInsertionMode_None;
+VT_EXPORT CFStringRef const kVTHDRMetadataInsertionMode_Auto;
+
+VT_EXPORT CFStringRef const kVTCompressionPropertyKey_OutputBitDepth;
+VT_EXPORT CFStringRef const kVTCompressionPropertyKey_PixelTransferProperties;
+VT_EXPORT CFStringRef const kVTCompressionPropertyKey_ReferenceBufferCount;
+VT_EXPORT CFStringRef const kVTProfileLevel_HEVC_Main42210_AutoLevel;
+
+// Per-frame quality metrics the encoder attaches to its output samples.
+VT_EXPORT CFStringRef const kVTCompressionPropertyKey_CalculateMeanSquaredError;
+VT_EXPORT CFStringRef const kVTSampleAttachmentKey_QualityMetrics;
+VT_EXPORT CFStringRef const kVTSampleAttachmentQualityMetricsKey_LumaMeanSquaredError;
+VT_EXPORT CFStringRef const kVTSampleAttachmentQualityMetricsKey_ChromaBlueMeanSquaredError;
+VT_EXPORT CFStringRef const kVTSampleAttachmentQualityMetricsKey_ChromaRedMeanSquaredError;
+
 #endif

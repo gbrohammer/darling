@@ -19,6 +19,10 @@
 
 #import <AuthenticationServices/ASAuthorization.h>
 #import <darling-stub-forwarding.h>
+#import <AuthenticationServices/ASAuthorizationError.h>
+
+// The domain of the errors ASAuthorizationController reports, as macOS's error messages name it.
+NSErrorDomain const ASAuthorizationErrorDomain = @"com.apple.AuthenticationServices.AuthorizationError";
 
 // String values as observed on macOS 26.7.3 (the constants are opaque to callers).
 ASAuthorizationScope const ASAuthorizationScopeFullName = @"full_name";

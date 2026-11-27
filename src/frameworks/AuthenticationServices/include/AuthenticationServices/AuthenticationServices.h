@@ -31,12 +31,14 @@
 #import <AuthenticationServices/ASAuthorizationAppleIDProvider.h>
 #import <AuthenticationServices/ASAuthorizationAppleIDRequest.h>
 #import <AuthenticationServices/ASAuthorizationController.h>
+#import <AuthenticationServices/ASAuthorizationError.h>
 #import <AuthenticationServices/ASAuthorizationControllerDelegate.h>
 #import <AuthenticationServices/ASAuthorizationControllerPresentationContextProviding.h>
 #import <AuthenticationServices/ASAuthorizationCredential.h>
 #import <AuthenticationServices/ASAuthorizationOpenIDRequest.h>
 #import <AuthenticationServices/ASAuthorizationPasswordProvider.h>
 #import <AuthenticationServices/ASAuthorizationPasswordRequest.h>
+#import <AuthenticationServices/ASAuthorizationPublicKeyCredentialConstants.h>
 #import <AuthenticationServices/ASAuthorizationPlatformPublicKeyCredentialAssertion.h>
 #import <AuthenticationServices/ASAuthorizationPlatformPublicKeyCredentialAssertionRequest.h>
 #import <AuthenticationServices/ASAuthorizationPlatformPublicKeyCredentialDescriptor.h>
