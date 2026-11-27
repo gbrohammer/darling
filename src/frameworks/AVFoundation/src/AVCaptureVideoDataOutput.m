@@ -18,6 +18,8 @@
 */
 
 #import "AVCaptureCameraInternal.h"
+#include <mach/mach_time.h>
+extern void instrumentObjcMessageSends(BOOL flag);
 #import "AVCaptureFrameConverter.h"
 #import <CoreMedia/CoreMedia.h>
 #include <objc/runtime.h>
@@ -202,6 +204,34 @@ static BOOL debugEnabled(void)
 			                                                     outputHeight: outputHeight];
 			CMVideoFormatDescriptionRef description = NULL;
 			CMSampleBufferRef sampleBuffer = NULL;
+			// DARLING_AVFOUNDATION_DUMP_FRAME=<path>: the 60th frame's planes are written there as they are (to check
+			// the colours of the capture path apart from the application's).
+			static const char *dumpPath;
+			static dispatch_once_t dumpOnce;
+			dispatch_once(&dumpOnce, ^{ dumpPath = getenv("DARLING_AVFOUNDATION_DUMP_FRAME"); });
+			if (dumpPath != NULL && pixelBuffer != NULL && delivered == 59) {
+				FILE *dump = fopen(dumpPath, "wb");
+				if (dump != NULL) {
+					CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
+					size_t planes = CVPixelBufferIsPlanar(pixelBuffer) ? CVPixelBufferGetPlaneCount(pixelBuffer) : 1;
+					for (size_t p = 0; p < planes; p++) {
+						const uint8_t *base = CVPixelBufferIsPlanar(pixelBuffer) ? CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, p)
+						                                                         : CVPixelBufferGetBaseAddress(pixelBuffer);
+						size_t stride = CVPixelBufferIsPlanar(pixelBuffer) ? CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, p)
+						                                                   : CVPixelBufferGetBytesPerRow(pixelBuffer);
+						size_t rows = CVPixelBufferIsPlanar(pixelBuffer) ? CVPixelBufferGetHeightOfPlane(pixelBuffer, p)
+						                                                 : CVPixelBufferGetHeight(pixelBuffer);
+						size_t bytes = CVPixelBufferIsPlanar(pixelBuffer)
+							? CVPixelBufferGetWidthOfPlane(pixelBuffer, p) * (p == 0 ? 1 : 2) : CVPixelBufferGetBytesPerRow(pixelBuffer);
+						for (size_t r = 0; r < rows; r++)
+							fwrite(base + r * stride, 1, bytes, dump);
+					}
+					CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
+					fclose(dump);
+					fprintf(stderr, "AVFoundation: frame %zux%zu written to %s\n", CVPixelBufferGetWidth(pixelBuffer),
+					        CVPixelBufferGetHeight(pixelBuffer), dumpPath);
+				}
+			}
 			if (pixelBuffer != NULL &&
 			    CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, pixelBuffer, &description) == noErr) {
 				CMSampleTimingInfo timing = {frameDuration, CMClockMakeHostTimeFromSystemUnits(hostTime), kCMTimeInvalid};
@@ -228,8 +258,26 @@ static BOOL debugEnabled(void)
 			[output retain];
 			[connection retain];
 			dispatch_async(queue, ^{
-				if ([delegate respondsToSelector: @selector(captureOutput:didOutputSampleBuffer:fromConnection:)])
+				static atomic_uint called;
+				unsigned call = atomic_fetch_add(&called, 1) + 1;
+				uint64_t start = debugEnabled() ? mach_absolute_time() : 0;
+				BOOL responds = [delegate respondsToSelector: @selector(captureOutput:didOutputSampleBuffer:fromConnection:)];
+				// DARLING_AVFOUNDATION_TRACE_DELEGATE=1: the runtime's message log (/tmp/msgSends-<pid>) covers delegate
+				// calls 2 to 4, which shows what a delegate that drops frames looks at.
+				static int traceDelegate = -1;
+				if (traceDelegate < 0)
+					traceDelegate = getenv("DARLING_AVFOUNDATION_TRACE_DELEGATE") != NULL;
+				BOOL traced = traceDelegate && call >= 200 && call <= 202;
+				if (traced)
+					instrumentObjcMessageSends(YES);
+				if (responds)
 					[delegate captureOutput: output didOutputSampleBuffer: sampleBuffer fromConnection: connection];
+				if (traced)
+					instrumentObjcMessageSends(NO);
+				if (debugEnabled() && (call == 1 || call % 300 == 0))
+					fprintf(stderr, "AVFoundation: %p delegate call %u %s (%.2f ms)\n", output, call,
+					        responds ? "returned" : "skipped: no captureOutput:didOutputSampleBuffer:fromConnection:",
+					        (mach_absolute_time() - start) / 1e6);
 				CFRelease(sampleBuffer);
 				atomic_fetch_sub(&output->_framesWithDelegate, 1);
 				[delegate release];

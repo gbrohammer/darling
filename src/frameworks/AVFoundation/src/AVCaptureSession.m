@@ -278,26 +278,54 @@ static NSArray<AVCaptureInputPort *> *portsOfType(AVCaptureInput *input, AVMedia
 	}
 }
 
+// As on macOS 27.2.1: observers of "running" hear the change on the thread that starts or stops the session,
+// before the call returns; AVCaptureSessionDidStart/StopRunningNotification is posted afterwards, on the main
+// thread. Microsoft Teams' capturer takes frames only once it has heard that its session runs.
+static void postOnMainThread(NSString *name, AVCaptureSession *session) {
+	[session retain];
+	dispatch_async(dispatch_get_main_queue(), ^{
+		[[NSNotificationCenter defaultCenter] postNotificationName: name object: session];
+		[session release];
+	});
+}
+
 - (void) startRunning {
 	@synchronized (self) {
 		if (_running)
 			return;
+	}
+	// DARLING_AVFOUNDATION_TRACE_DELEGATE also logs the messages of the 3 s after a session starts (how the app
+	// hears of it).
+	if (getenv("DARLING_AVFOUNDATION_TRACE_DELEGATE")) {
+		extern void instrumentObjcMessageSends(BOOL flag);
+		instrumentObjcMessageSends(YES);
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_global_queue(0, 0), ^{
+			instrumentObjcMessageSends(NO);
+		});
+	}
+	[self willChangeValueForKey: @"running"];
+	@synchronized (self) {
 		_running = YES;
 	}
+	[self didChangeValueForKey: @"running"];
 	for (AVCaptureOutput *output in [self outputs])
 		[output _startCapturing];
-	[[NSNotificationCenter defaultCenter] postNotificationName: AVCaptureSessionDidStartRunningNotification object: self];
+	postOnMainThread(AVCaptureSessionDidStartRunningNotification, self);
 }
 
 - (void) stopRunning {
 	@synchronized (self) {
 		if (!_running)
 			return;
+	}
+	[self willChangeValueForKey: @"running"];
+	@synchronized (self) {
 		_running = NO;
 	}
+	[self didChangeValueForKey: @"running"];
 	for (AVCaptureOutput *output in [self outputs])
 		[output _stopCapturing];
-	[[NSNotificationCenter defaultCenter] postNotificationName: AVCaptureSessionDidStopRunningNotification object: self];
+	postOnMainThread(AVCaptureSessionDidStopRunningNotification, self);
 }
 
 @end
