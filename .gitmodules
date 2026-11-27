@@ -372,7 +372,7 @@
 	url = https://github.com/darlinghq/darling-pyobjc.git
 [submodule "src/external/darlingserver"]
 	path = src/external/darlingserver
-	url = https://github.com/darlinghq/darlingserver.git
+	url = https://github.com/gbrohammer/darlingserver.git
 [submodule "src/external/libmalloc"]
 	path = src/external/libmalloc
 	url = https://github.com/darlinghq/darling-libmalloc.git
