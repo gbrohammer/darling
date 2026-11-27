@@ -264,6 +264,16 @@ static enum AVPixelFormat withoutJPEGRange(enum AVPixelFormat format, int *fullR
 		CVPixelBufferRelease(buffer);
 		return NULL;
 	}
+	// The color space travels with the frame, as with a camera on macOS, where video conferencing apps read it
+	// before converting the frame: Rec. 709 primaries and transfer function, and for Y'CbCr the matrix the
+	// pixels are in, which is the camera's own BT.601 (converted with it above).
+	CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2,
+	                      kCVAttachmentMode_ShouldPropagate);
+	CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2,
+	                      kCVAttachmentMode_ShouldPropagate);
+	if (pixelFormat != kCVPixelFormatType_32BGRA && pixelFormat != kCVPixelFormatType_32ARGB)
+		CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_601_4,
+		                      kCVAttachmentMode_ShouldPropagate);
 	return buffer;
 }
 
