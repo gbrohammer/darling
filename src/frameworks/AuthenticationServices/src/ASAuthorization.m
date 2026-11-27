@@ -28,6 +28,13 @@ NSErrorDomain const ASAuthorizationErrorDomain = @"com.apple.AuthenticationServi
 ASAuthorizationScope const ASAuthorizationScopeFullName = @"full_name";
 ASAuthorizationScope const ASAuthorizationScopeEmail = @"email";
 
+// Not observed yet: lower-case operation names, in the style of the scope values above.
+// To be confirmed by printing the constants on macOS.
+ASAuthorizationOpenIDOperation const ASAuthorizationOperationImplicit = @"implicit";
+ASAuthorizationOpenIDOperation const ASAuthorizationOperationLogin = @"login";
+ASAuthorizationOpenIDOperation const ASAuthorizationOperationRefresh = @"refresh";
+ASAuthorizationOpenIDOperation const ASAuthorizationOperationLogout = @"logout";
+
 @implementation ASAuthorization
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
