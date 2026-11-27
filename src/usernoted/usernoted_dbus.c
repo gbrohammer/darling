@@ -163,7 +163,8 @@ uint32_t _UNHostDBusNotify(const struct usernoted_dbus* api,
 	const char* const* actions,
 	size_t action_count,
 	const char* image_path,
-	const char* sound_file,
+	const char* sound,
+	int sound_is_file,
 	int urgency,
 	int expire_timeout_ms)
 {
@@ -254,9 +255,9 @@ uint32_t _UNHostDBusNotify(const struct usernoted_dbus* api,
 	}
 
 	/* Sound hint */
-	if (sound_file != NULL && sound_file[0] != '\0')
+	if (sound != NULL && sound[0] != '\0')
 	{
-		append_hint_string(api, &hints_iter, "sound-file", sound_file);
+		append_hint_string(api, &hints_iter, sound_is_file ? "sound-file" : "sound-name", sound);
 	}
 
 	api->message_iter_close_container(&args, &hints_iter);

@@ -185,6 +185,24 @@ static void handle_daemon_message(xpc_object_t msg)
     }
 }
 
+/* Tells the daemon which app this process is, so that it can route the user's answers here. */
+static void check_in(xpc_connection_t conn)
+{
+    NSBundle *bundle = [NSBundle mainBundle];
+    NSString *bid = [bundle bundleIdentifier] ? [bundle bundleIdentifier] : [[NSProcessInfo processInfo] processName];
+    NSString *bpath = [bundle bundlePath];
+    NSString *epath = [bundle executablePath];
+
+    xpc_object_t checkin = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_string(checkin, UN_KEY_OP, UN_OP_CHECKIN);
+    if (bid) xpc_dictionary_set_string(checkin, UN_KEY_BUNDLE_ID, [bid UTF8String]);
+    if (bpath) xpc_dictionary_set_string(checkin, UN_KEY_BUNDLE_PATH, [bpath UTF8String]);
+    if (epath) xpc_dictionary_set_string(checkin, UN_KEY_EXEC_PATH, [epath UTF8String]);
+
+    xpc_connection_send_message(conn, checkin);
+    xpc_release(checkin);
+}
+
 static xpc_connection_t get_usernoted_connection(void)
 {
     dispatch_once(&s_conn_once, ^{
@@ -195,28 +213,21 @@ static xpc_connection_t get_usernoted_connection(void)
         s_usernoted_conn = xpc_connection_create_mach_service(service_name,
             NULL, 0);
 
-        xpc_connection_set_event_handler(s_usernoted_conn, ^(xpc_object_t event) {
+        xpc_connection_t conn = s_usernoted_conn;
+        xpc_connection_set_event_handler(conn, ^(xpc_object_t event) {
             if (xpc_get_type(event) == XPC_TYPE_DICTIONARY)
             {
                 handle_daemon_message(event);
             }
+            else if (event == XPC_ERROR_CONNECTION_INTERRUPTED)
+            {
+                /* The daemon went away (and is started again on the next message): it no longer
+                   knows this process, so check in again for the answers to reach it. */
+                check_in(conn);
+            }
         });
-        xpc_connection_resume(s_usernoted_conn);
-
-        /* Check in with daemon */
-        NSBundle *bundle = [NSBundle mainBundle];
-        NSString *bid = [bundle bundleIdentifier] ? [bundle bundleIdentifier] : [[NSProcessInfo processInfo] processName];
-        NSString *bpath = [bundle bundlePath];
-        NSString *epath = [bundle executablePath];
-
-        xpc_object_t checkin = xpc_dictionary_create(NULL, NULL, 0);
-        xpc_dictionary_set_string(checkin, UN_KEY_OP, UN_OP_CHECKIN);
-        if (bid) xpc_dictionary_set_string(checkin, UN_KEY_BUNDLE_ID, [bid UTF8String]);
-        if (bpath) xpc_dictionary_set_string(checkin, UN_KEY_BUNDLE_PATH, [bpath UTF8String]);
-        if (epath) xpc_dictionary_set_string(checkin, UN_KEY_EXEC_PATH, [epath UTF8String]);
-
-        xpc_connection_send_message(s_usernoted_conn, checkin);
-        xpc_release(checkin);
+        xpc_connection_resume(conn);
+        check_in(conn);
     });
 
     return s_usernoted_conn;

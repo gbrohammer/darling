@@ -290,8 +290,75 @@ static void on_notification_closed(uint32_t id, uint32_t reason, void* context)
 	});
 }
 
+/* The bundle of the app that posted the record: the path it gave, else that of its checked-in session. */
+static NSBundle* bundle_for_record(UNRecord* r)
+{
+	NSString* path = r.bundlePath;
+	if (path == nil)
+		path = session_for_bundle(r.bundleID).bundlePath;
+	return path ? [NSBundle bundleWithPath:path] : nil;
+}
+
+/* The name Notification Center shows for an app: its display name, its name, else its bundle identifier. */
+static NSString* app_name_for_record(UNRecord* r)
+{
+	NSBundle* bundle = bundle_for_record(r);
+	for (NSString* key in @[@"CFBundleDisplayName", @"CFBundleName"])
+	{
+		id name = [bundle objectForInfoDictionaryKey:key];
+		if ([name isKindOfClass:[NSString class]] && [name length] > 0)
+			return name;
+	}
+	return r.bundleID;
+}
+
+#define HOST_ROOT "/Volumes/SystemRoot"
+#define DEFAULT_SOUND_NAME "message-new-instant" /* freedesktop sound naming spec */
+
+/*
+ * The sound of a record for the notification server: a path on the host (the "sound-file" hint), or a
+ * name from the freedesktop sound theme (the "sound-name" hint). An app's named sound is a file in the
+ * app's bundle or in a Library/Sounds folder, as UNNotificationSound looks it up on macOS; a file the
+ * host cannot reach, a sound that is not found and the default sound are the theme's message sound.
+ */
+static NSString* sound_for_record(UNRecord* r, BOOL* is_file)
+{
+	*is_file = NO;
+	NSString* name = r.soundFile;
+	if (name == nil || [name length] == 0 || [name isEqualToString:@"default"])
+		return @DEFAULT_SOUND_NAME;
+
+	NSMutableArray* candidates = [NSMutableArray array];
+	if ([name isAbsolutePath])
+		[candidates addObject:name];
+	else
+	{
+		NSBundle* bundle = bundle_for_record(r);
+		if ([bundle resourcePath])
+			[candidates addObject:[[bundle resourcePath] stringByAppendingPathComponent:name]];
+		if ([bundle bundlePath])
+			[candidates addObject:[[bundle bundlePath] stringByAppendingPathComponent:[@"Library/Sounds" stringByAppendingPathComponent:name]]];
+		for (NSString* dir in @[@"/Library/Sounds", @"/System/Library/Sounds"])
+			[candidates addObject:[dir stringByAppendingPathComponent:name]];
+	}
+	for (NSString* candidate in candidates)
+	{
+		NSString* resolved = [candidate stringByResolvingSymlinksInPath];
+		if ([resolved hasPrefix:@HOST_ROOT "/"] && [[NSFileManager defaultManager] isReadableFileAtPath:resolved])
+		{
+			*is_file = YES;
+			return [resolved substringFromIndex:strlen(HOST_ROOT)];
+		}
+	}
+	NSLog(@"usernoted: sound %@ of %@ is not reachable from the host; using the theme's message sound", name, r.bundleID);
+	return @DEFAULT_SOUND_NAME;
+}
+
 static void show_record_on_desktop(UNRecord* r, BOOL with_sound)
 {
+	BOOL sound_is_file = NO;
+	NSString* sound = (with_sound && r.soundFile) ? sound_for_record(r, &sound_is_file) : nil;
+	NSString* app_name = app_name_for_record(r);
 
 	/* Map title and subtitle to summary: title + subtitle -> summary */
 	NSString* summary = nil;
@@ -327,14 +394,14 @@ static void show_record_on_desktop(UNRecord* r, BOOL with_sound)
 	if (s_dbus_ready && s_dbus_conn != NULL)
 	{
 		host_id = _UNHostDBusNotify(&s_dbus_api, s_dbus_conn,
-			[r.bundleID UTF8String],
+			[app_name UTF8String],
 			r.hostID,
 			r.appIcon ? [r.appIcon UTF8String] : NULL,
 			[summary UTF8String],
 			r.body ? [r.body UTF8String] : "",
 			actions_c, action_count,
 			r.imagePath ? [r.imagePath UTF8String] : NULL,
-			(with_sound && r.soundFile) ? [r.soundFile UTF8String] : NULL,
+			sound ? [sound UTF8String] : NULL, sound_is_file,
 			r.urgency, -1);
 
 		/* If standard Notify failed, try desktop portal */

@@ -96,7 +96,8 @@ uint32_t _UNHostDBusNotify(const struct usernoted_dbus* api,
 	const char* const* actions,
 	size_t action_count,
 	const char* image_path,
-	const char* sound_file,
+	const char* sound, /* a path on the host, or a sound theme name */
+	int sound_is_file,
 	int urgency,
 	int expire_timeout_ms);
 
