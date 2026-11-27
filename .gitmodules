@@ -63,7 +63,7 @@
 	url = https://github.com/darlinghq/darling-liblzma.git
 [submodule "src/external/cfnetwork"]
 	path = src/external/cfnetwork
-	url = https://github.com/darlinghq/darling-cfnetwork.git
+	url = https://github.com/gbrohammer/darling-cfnetwork.git
 [submodule "src/external/text_cmds"]
 	path = src/external/text_cmds
 	url = https://github.com/darlinghq/darling-text_cmds.git
