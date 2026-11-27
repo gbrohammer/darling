@@ -22,6 +22,18 @@
 #import <CoreMedia/CoreMedia.h>
 #include <objc/runtime.h>
 #include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+// DARLING_AVFOUNDATION_DEBUG=1: what outputs capture (the settings when they start, the first frame, every
+// 300th, and frames that could not be converted) goes to stderr.
+static BOOL debugEnabled(void)
+{
+	static int enabled = -1;
+	if (enabled < 0)
+		enabled = getenv("DARLING_AVFOUNDATION_DEBUG") != NULL;
+	return enabled;
+}
 
 @implementation AVCaptureVideoDataOutput {
 	id _delegate; // weak
@@ -150,6 +162,11 @@
 	if (fps <= 0)
 		fps = 30;
 	CMTime frameDuration = CMTimeMakeWithSeconds(1.0 / fps, 1000000);
+	if (debugEnabled())
+		fprintf(stderr, "AVFoundation: %p capturing %s at %dx%d %.3g fps, video settings %s, delegate %s\n", self,
+		        [camera.localizedName UTF8String], mode.width, mode.height, fps, [[_videoSettings description] UTF8String],
+		        [NSStringFromClass([objc_loadWeak(&_delegate) class]) UTF8String]);
+	__block unsigned delivered = 0, failed = 0;
 
 	AVCaptureFrameConverter *converter = [[AVCaptureFrameConverter new] autorelease];
 	atomic_store(&_framesWithDelegate, 0);
@@ -194,6 +211,14 @@
 				CFRelease(description);
 			if (pixelBuffer)
 				CVPixelBufferRelease(pixelBuffer);
+			if (debugEnabled()) {
+				if (sampleBuffer == NULL && failed++ % 300 == 0)
+					fprintf(stderr, "AVFoundation: %p could not convert a %dx%d %s frame (%zu bytes) to 0x%x %dx%d (%u failed)\n",
+					        output, width, height, mjpg ? "MJPEG" : "raw", size, pixelFormat, outputWidth, outputHeight, failed);
+				else if (sampleBuffer != NULL && delivered++ % 300 == 0)
+					fprintf(stderr, "AVFoundation: %p delivered frame %u (%dx%d -> 0x%x)\n", output, delivered, width, height,
+					        pixelFormat);
+			}
 			if (sampleBuffer == NULL) {
 				[delegate release];
 				dispatch_release(queue);

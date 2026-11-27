@@ -36,7 +36,7 @@
 @end
 
 @interface AVCaptureCameraInfo : NSObject
-@property (nonatomic, copy) NSString *uniqueID;     // the node's name, stable for a camera on a port
+@property (nonatomic, copy) NSString *uniqueID;     // as macOS: 0x<location><vendor><product>; stable for a camera on a port
 @property (nonatomic, copy) NSString *localizedName;
 @property (nonatomic, copy) NSString *modelID;
 @property (nonatomic, copy) NSString *manufacturer;

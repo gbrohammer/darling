@@ -532,11 +532,20 @@ static int parseHex(NSString *value)
 	for (AVCaptureCameraNode *node in [byDevice allValues]) {
 		NSDictionary *props = node.props;
 		AVCaptureCameraInfo *info = [[AVCaptureCameraInfo new] autorelease];
-		info.uniqueID = props[@PW_KEY_NODE_NAME] ?: [NSString stringWithFormat: @"pipewire-%u", node->serial];
 		NSString *name = props[@PW_KEY_NODE_NICK] ?: props[@PW_KEY_NODE_DESCRIPTION] ?: @"Camera";
 		info.localizedName = name;
 		int vendor = parseHex(props[@PW_KEY_DEVICE_VENDOR_ID]), product = parseHex(props[@PW_KEY_DEVICE_PRODUCT_ID]);
 		NSString *busInfo = props[@"api.v4l2.cap.bus_info"] ?: @"";
+		// macOS names a USB camera "0x<location ID><vendor ID><product ID>" in hex (8, 4 and 4 digits), and
+		// applications read the USB ids from the end of it (Chromium labels the camera "Name (vvvv:pppp)").
+		// The location is where it is plugged in: here a hash of its USB bus path, stable across restarts.
+		NSString *location = [busInfo length] ? busInfo : (props[@PW_KEY_NODE_NAME] ?: @"");
+		uint32_t hash = 2166136261u; // FNV-1a
+		for (const char *c = [location UTF8String]; c && *c; c++)
+			hash = (hash ^ (uint8_t) *c) * 16777619u;
+		info.uniqueID = (vendor || product)
+			? [NSString stringWithFormat: @"0x%08x%04x%04x", hash, vendor & 0xffff, product & 0xffff]
+			: (props[@PW_KEY_NODE_NAME] ?: [NSString stringWithFormat: @"pipewire-%u", node->serial]);
 		info.usb = [busInfo hasPrefix: @"usb-"] || [props[@PW_KEY_DEVICE_BUS] isEqualToString: @"usb"];
 		// macOS names a USB camera's model after its USB ids, in decimal.
 		info.modelID = (vendor || product) ? [NSString stringWithFormat: @"UVC Camera VendorID_%d ProductID_%d", vendor, product]
