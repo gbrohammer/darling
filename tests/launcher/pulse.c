@@ -134,6 +134,19 @@ int main(int argc, char** argv)
 	makeSocket("xdg/pulse/native");
 	path(xdg, sizeof(xdg), "xdg");
 	CHECK(launcherFindPulse(home, xdg, NULL, NULL, "/mine", &env) == false);
+	// the rootless mode names the server in XDG_RUNTIME_DIR, unless the user chose one
+	{
+		char server[4200], expectServer[4200];
+
+		snprintf(expectServer, sizeof(expectServer), "PULSE_SERVER=unix:%s/pulse/native", xdg);
+		CHECK(launcherNamePulseServer(xdg, NULL, NULL, server, sizeof(server)) && strcmp(server, expectServer) == 0);
+		CHECK(!launcherNamePulseServer(xdg, "unix:/x", NULL, server, sizeof(server)) && server[0] == '\0');
+		CHECK(!launcherNamePulseServer(xdg, NULL, "/other", server, sizeof(server)) && server[0] == '\0');
+		CHECK(!launcherNamePulseServer("/nonexistent", NULL, NULL, server, sizeof(server)) && server[0] == '\0');
+		CHECK(!launcherNamePulseServer(NULL, NULL, NULL, server, sizeof(server)));
+		CHECK(!launcherNamePulseServer("relative", NULL, NULL, server, sizeof(server)));
+		CHECK(!launcherNamePulseServer(xdg, NULL, NULL, server, 10) && server[0] == '\0');
+	}
 	// one without a server does not hide the host's link
 	CHECK(launcherFindPulse(home, "/nonexistent", NULL, NULL, "/mine", &env) && strcmp(env.runtimePath, expectRuntime) == 0);
 

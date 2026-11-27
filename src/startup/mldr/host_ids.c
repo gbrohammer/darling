@@ -27,10 +27,14 @@
 // host id) and rejects 0; per-user paths are /run/user/<host id>. These definitions,
 // exported by mldr, take precedence for the libraries mldr loads later; they give the
 // id as the parent namespace sees it. Guest (Mach-O) code is unaffected: its getuid
-// goes through Darling's own system calls.
+// goes through Darling's own system calls. The credentials native libraries send over
+// Unix sockets are mapped back (sendmsg below).
 
 #define _GNU_SOURCE
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -79,3 +83,55 @@ EXPORT uid_t getuid(void) { return (uid_t) uid_translate(); }
 EXPORT uid_t geteuid(void) { return (uid_t) euid_translate(); }
 EXPORT gid_t getgid(void) { return (gid_t) gid_translate(); }
 EXPORT gid_t getegid(void) { return (gid_t) egid_translate(); }
+
+// Credentials sent over a Unix socket (SCM_CREDENTIALS) must be the sender's own ids as the kernel knows them
+// in the sender's namespace, or sendmsg fails with EINVAL; the kernel then gives the receiver the ids as its
+// namespace sees them. A native library fills them in with the ids above (the PulseAudio client library
+// authenticates so, with getuid() and getgid()), so the host's ids are turned back into this namespace's
+// before the message goes out; the receiver gets the host's ids, the ones the library claimed. The caller's
+// message is not changed: the control data is copied when it has to be.
+EXPORT ssize_t sendmsg(int fd, const struct msghdr *msg, int flags)
+{
+	if (msg == NULL || msg->msg_control == NULL || msg->msg_controllen == 0)
+		return syscall(SYS_sendmsg, fd, msg, flags);
+
+	unsigned int uid = (unsigned int) syscall(SYS_getuid), gid = (unsigned int) syscall(SYS_getgid);
+	unsigned int host_uid = uid_translate(), host_gid = gid_translate();
+	if (uid == host_uid && gid == host_gid)
+		return syscall(SYS_sendmsg, fd, msg, flags);
+
+	int needed = 0;
+	for (struct cmsghdr *c = CMSG_FIRSTHDR(msg); c != NULL; c = CMSG_NXTHDR((struct msghdr *) msg, c)) {
+		if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_CREDENTIALS && c->cmsg_len >= CMSG_LEN(sizeof(struct ucred))) {
+			struct ucred cred;
+			memcpy(&cred, CMSG_DATA(c), sizeof(cred));
+			if (cred.uid == host_uid || cred.gid == host_gid)
+				needed = 1;
+		}
+	}
+	if (!needed)
+		return syscall(SYS_sendmsg, fd, msg, flags);
+
+	char stack[256];
+	void *control = msg->msg_controllen <= sizeof(stack) ? stack : malloc(msg->msg_controllen);
+	if (control == NULL)
+		return syscall(SYS_sendmsg, fd, msg, flags);
+	memcpy(control, msg->msg_control, msg->msg_controllen);
+	struct msghdr copy = *msg;
+	copy.msg_control = control;
+	for (struct cmsghdr *c = CMSG_FIRSTHDR(&copy); c != NULL; c = CMSG_NXTHDR(&copy, c)) {
+		if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_CREDENTIALS && c->cmsg_len >= CMSG_LEN(sizeof(struct ucred))) {
+			struct ucred cred;
+			memcpy(&cred, CMSG_DATA(c), sizeof(cred));
+			if (cred.uid == host_uid)
+				cred.uid = uid;
+			if (cred.gid == host_gid)
+				cred.gid = gid;
+			memcpy(CMSG_DATA(c), &cred, sizeof(cred));
+		}
+	}
+	ssize_t sent = syscall(SYS_sendmsg, fd, &copy, flags);
+	if (control != stack)
+		free(control);
+	return sent;
+}

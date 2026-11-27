@@ -116,3 +116,23 @@ bool launcherFindPulse(const char* home, const char* xdgRuntimeDir, const char* 
 	}
 	return any;
 }
+
+bool launcherNamePulseServer(const char* xdgRuntimeDir, const char* server, const char* runtimePath,
+	char* result, size_t size)
+{
+	char socketPath[PATH_MAX];
+
+	if (size > 0)
+		result[0] = '\0';
+	if (nonEmpty(server) || nonEmpty(runtimePath) || !nonEmpty(xdgRuntimeDir) || xdgRuntimeDir[0] != '/')
+		return false;
+	if (snprintf(socketPath, sizeof(socketPath), "%s/pulse/native", xdgRuntimeDir) >= (int) sizeof(socketPath)
+		|| !isSocket(socketPath))
+		return false;
+	if (snprintf(result, size, "PULSE_SERVER=unix:%s", socketPath) >= (int) size)
+	{
+		result[0] = '\0';
+		return false;
+	}
+	return true;
+}

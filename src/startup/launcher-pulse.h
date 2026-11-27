@@ -48,4 +48,13 @@ struct launcher_pulse_env
 bool launcherFindPulse(const char* home, const char* xdgRuntimeDir, const char* server,
 	const char* runtimePath, const char* cookie, struct launcher_pulse_env* result);
 
+// The rootless mode runs the container in a user namespace where the user is 0, while the native libraries
+// see the host's ids (startup/mldr/host_ids.c). The PulseAudio client library therefore finds XDG_RUNTIME_DIR
+// owned by another user and does not look for the server there, although the socket is the user's. When the
+// directory holds the server's socket and the user chose no server (server and runtimePath are the launcher's
+// PULSE_SERVER and PULSE_RUNTIME_PATH, NULL when unset), the server is named: result gets
+// "PULSE_SERVER=unix:<xdgRuntimeDir>/pulse/native". Returns whether it is to be set.
+bool launcherNamePulseServer(const char* xdgRuntimeDir, const char* server, const char* runtimePath,
+	char* result, size_t size);
+
 #endif

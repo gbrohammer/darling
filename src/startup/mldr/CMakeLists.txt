@@ -41,7 +41,7 @@ target_compile_options(mldr PRIVATE -pthread)
 target_link_options(mldr PRIVATE -pthread)
 # Native libraries that mldr loads bind to these instead of glibc's (see host_ids.c).
 target_link_options(mldr PRIVATE -Wl,--export-dynamic-symbol=getuid -Wl,--export-dynamic-symbol=geteuid
-	-Wl,--export-dynamic-symbol=getgid -Wl,--export-dynamic-symbol=getegid)
+	-Wl,--export-dynamic-symbol=getgid -Wl,--export-dynamic-symbol=getegid -Wl,--export-dynamic-symbol=sendmsg)
 
 if (DARLING_ANDROID_HOST)
 	# Bionic has no separate librt; its POSIX semaphores come from a separate library where it is provided.

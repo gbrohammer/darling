@@ -299,6 +299,16 @@ int main(int argc, char ** argv)
 			putenv(strdup(pulse.runtimePath));
 		if (pulse.cookie[0] != '\0')
 			putenv(strdup(pulse.cookie));
+		// In the rootless mode the client library cannot accept XDG_RUNTIME_DIR as the user's (see
+		// launcherNamePulseServer()), so the server in it is named.
+		if (g_mode == LAUNCHER_MODE_ROOTLESS)
+		{
+			char server[PATH_MAX + 32];
+
+			if (launcherNamePulseServer(getenv("XDG_RUNTIME_DIR"), getenv("PULSE_SERVER"),
+					getenv("PULSE_RUNTIME_PATH"), server, sizeof(server)))
+				putenv(strdup(server));
+		}
 	}
 
 #ifdef DARLING_ANDROID_HOST
