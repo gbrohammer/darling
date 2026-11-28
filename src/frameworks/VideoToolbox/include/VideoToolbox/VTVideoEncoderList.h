@@ -26,6 +26,16 @@
 // Keys of the dictionaries returned by VTCopyVideoEncoderList.
 VT_EXPORT CFStringRef const kVTVideoEncoderList_CodecType;
 VT_EXPORT CFStringRef const kVTVideoEncoderList_EncoderName;
+VT_EXPORT CFStringRef const kVTVideoEncoderList_EncoderID;
+VT_EXPORT CFStringRef const kVTVideoEncoderList_CodecName;
+VT_EXPORT CFStringRef const kVTVideoEncoderList_DisplayName;
+VT_EXPORT CFStringRef const kVTVideoEncoderList_GPURegistryID;
+VT_EXPORT CFStringRef const kVTVideoEncoderList_SupportedSelectionProperties;
+VT_EXPORT CFStringRef const kVTVideoEncoderList_PerformanceRating;
+VT_EXPORT CFStringRef const kVTVideoEncoderList_QualityRating;
+VT_EXPORT CFStringRef const kVTVideoEncoderList_InstanceLimit;
+VT_EXPORT CFStringRef const kVTVideoEncoderList_IsHardwareAccelerated;
+VT_EXPORT CFStringRef const kVTVideoEncoderList_SupportsFrameReordering;
 
 VT_EXPORT OSStatus VTCopyVideoEncoderList(CFDictionaryRef options, CFArrayRef *listOfVideoEncodersOut);
 
