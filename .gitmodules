@@ -447,7 +447,7 @@
 	url = https://github.com/gbrohammer/darling-metal.git
 [submodule "src/external/xnu"]
 	path = src/external/xnu
-	url = https://github.com/darlinghq/darling-xnu.git
+	url = https://github.com/gbrohammer/darling-xnu.git
 [submodule "src/external/libpcap"]
 	path = src/external/libpcap
 	url = https://github.com/darlinghq/darling-libpcap.git
