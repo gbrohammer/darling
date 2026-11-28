@@ -140,6 +140,7 @@ const struct darling_pipewire *DarlingPipeWireLoad(void)
 	struct spa_hook coreListener;
 	struct pw_registry *registry;
 	struct spa_hook registryListener;
+	pthread_t loopThreadID;    // the thread that runs the loop
 	int pendingSync;           // the sequence of the sync that completes the enumeration in progress
 	BOOL enumerated;           // the first enumeration is complete
 	NSCondition *condition;
@@ -150,10 +151,13 @@ const struct darling_pipewire *DarlingPipeWireLoad(void)
 @end
 
 // The loop runs blocks handed to it from other threads with pw_loop_invoke().
+// The invocation owns the block (a copy) and releases it once it has run, so the block lives as long as it is
+// queued, whatever pw_loop_invoke() does about waiting.
 static int invokeBlock(struct spa_loop *loop, bool async, uint32_t seq, const void *data, size_t size, void *userData)
 {
 	void (^block)(void) = (void (^)(void)) userData;
 	block();
+	[block release];
 	return 0;
 }
 
@@ -375,6 +379,7 @@ static void *loopThread(void *arg)
 {
 	AVCaptureCameraBackend *self = (AVCaptureCameraBackend *) arg;
 	pthread_setname_np("AVFoundation camera (PipeWire)");
+	self->loopThreadID = pthread_self();
 	pw_loop_enter(self->loop);
 	for (;;)
 		pw_loop_iterate(self->loop, -1);
@@ -430,10 +435,31 @@ static const struct pw_core_events coreEvents = {
 	return self;
 }
 
+// Runs the block on the loop thread and returns when it has run. Waiting is done here, with a semaphore: whether
+// the host's pw_loop_invoke(..., block = true) waits depends on it recognising the calling thread, which it does
+// by glibc's thread identity, not reliable for Darling's threads; when it returned early, the caller released the
+// block while it was still queued, and the loop later ran freed memory (Microsoft Teams crashed stopping a
+// camera stream).
 - (void) runBlockOnLoop: (void (^)(void)) block {
-	void (^copy)(void) = [block copy];
-	pw_loop_invoke(loop, invokeBlock, 0, NULL, 0, true, copy);
-	[copy release];
+	if (pthread_equal(pthread_self(), loopThreadID)) {
+		block();
+		return;
+	}
+	dispatch_semaphore_t done = dispatch_semaphore_create(0);
+	void (^job)(void) = [^{
+		block();
+		dispatch_semaphore_signal(done);
+	} copy];
+	int res = pw_loop_invoke(loop, invokeBlock, 0, NULL, 0, false, job);
+	if (res < 0 && res != -EINPROGRESS) {
+		// Not queued and not run: nobody else will release it.
+		NSLog(@"AVFoundation: the camera loop did not take a request (%d)", res);
+		[job release];
+		dispatch_release(done);
+		return;
+	}
+	dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+	dispatch_release(done);
 }
 
 - (NSArray<AVCaptureCameraInfo *> *) cameras {
