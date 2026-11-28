@@ -64,6 +64,7 @@ typedef OSStatus (*CMSampleBufferMakeDataReadyCallback)(CMSampleBufferRef sbuf, 
 CM_EXPORT const CFStringRef kCMSampleAttachmentKey_NotSync;
 CM_EXPORT const CFStringRef kCMSampleAttachmentKey_DisplayImmediately;
 CM_EXPORT const CFStringRef kCMSampleAttachmentKey_IsDependedOnByOthers;
+CM_EXPORT const CFStringRef kCMSampleAttachmentKey_DependsOnOthers;
 CM_EXPORT const CFStringRef kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding;
 
 CM_EXPORT CFTypeID CMSampleBufferGetTypeID(void);

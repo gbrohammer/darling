@@ -30,7 +30,9 @@
  *    there, no frame reordering, constant bit rate; it does not answer UsingHardwareAcceleratedVideoEncoder.
  *  - software ("...h264" / "...hevc.vcp"): libx264 / libx265, for EnableHardwareAcceleratedVideoEncoder
  *    false or when there is no VAAPI encoder (logged once).
- * DARLING_VIDEOTOOLBOX_HARDWARE=0 turns VAAPI off, DARLING_VAAPI_DEVICE picks the render node.
+ * DARLING_VIDEOTOOLBOX_HARDWARE=1 turns VAAPI on (off by default for now, see probe_hardware), =software keeps
+ * the hardware and low-latency encoders but has them encode with libx264/libx265; DARLING_VAAPI_DEVICE picks the
+ * render node.
  */
 
 #include <VideoToolbox/VideoToolbox.h>
@@ -43,6 +45,7 @@
 #include <pthread.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/avutil.h>
+#include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/opt.h>
 #include <libavutil/time.h>
@@ -76,6 +79,8 @@ typedef struct EncItem {
 	CMTime duration;
 	void *refcon;
 	bool forceKey;
+	bool ltrRefresh; /* kVTEncodeFrameOptionKey_ForceLTRRefresh */
+	int baseQP; /* kVTEncodeFrameOptionKey_BaseFrameQP, or -1 */
 	VTCompressionOutputHandler handler;
 	int64_t seq;
 	struct EncItem *next;
@@ -111,6 +116,7 @@ struct OpaqueVTCompressionSession {
 	AVFrame *frame;
 	AVPacket *packet;
 	AVBufferRef *hwFrames;
+	AVBufferRef *device; /* the encoder's VAAPI device (open_device) */
 	CFDictionaryRef openedProps; /* the properties the open encoder was made with */
 	int64_t openedAt; /* av_gettime_relative() */
 	CMVideoFormatDescriptionRef formatDesc;
@@ -142,14 +148,27 @@ static const AVCodec *find_encoder(enum AVCodecID id)
 	return NULL;
 }
 
-static AVBufferRef *vaDevice;
 static bool vaEncoder[2]; /* H.264, HEVC */
 
-/* A context for a VAAPI encoder at w x h, fed NV12 surfaces from *framesOut. */
-static AVCodecContext *alloc_hw_context(const AVCodec *codec, int w, int h, AVBufferRef **framesOut)
+/* A VAAPI device (VADisplay) of its own for each encoder: with one shared by all, the first frame of a session
+ * opened after another closed came out empty and hung the video engine (Radeon 890M, Mesa 26.2), as Microsoft
+ * Teams does whenever it changes the resolution; a device per encoder behaves as a fresh process does. */
+static AVBufferRef *open_device(void)
+{
+	AVBufferRef *device = NULL;
+	int r = av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, getenv("DARLING_VAAPI_DEVICE"), NULL, 0);
+	if (r < 0) {
+		fprintf(stderr, "VideoToolbox: no VAAPI device (%s)\n", av_err2str(r));
+		return NULL;
+	}
+	return device;
+}
+
+/* A context for a VAAPI encoder at w x h on device, fed NV12 surfaces from *framesOut. */
+static AVCodecContext *alloc_hw_context(AVBufferRef *device, const AVCodec *codec, int w, int h, AVBufferRef **framesOut)
 {
 	*framesOut = NULL;
-	AVBufferRef *frames = av_hwframe_ctx_alloc(vaDevice);
+	AVBufferRef *frames = av_hwframe_ctx_alloc(device);
 	if (frames == NULL)
 		return NULL;
 	AVHWFramesContext *fc = (AVHWFramesContext *)frames->data;
@@ -158,8 +177,11 @@ static AVCodecContext *alloc_hw_context(const AVCodec *codec, int w, int h, AVBu
 	fc->width = w;
 	fc->height = h;
 	AVCodecContext *c = NULL;
-	if (av_hwframe_ctx_init(frames) >= 0)
+	int r = av_hwframe_ctx_init(frames);
+	if (r >= 0)
 		c = avcodec_alloc_context3(codec);
+	else
+		fprintf(stderr, "VideoToolbox: VAAPI surfaces of %dx%d cannot be made (%s)\n", w, h, av_err2str(r));
 	if (c == NULL) {
 		av_buffer_unref(&frames);
 		return NULL;
@@ -179,22 +201,27 @@ static void probe_hardware(void)
 	dispatch_once(&once, ^{
 		if (!darling_avcodec_available() || !darling_avutil_available())
 			return;
+		/* Opt-in for now: inside Microsoft Teams the GPU's video engine faulted and hung (VCN page fault, ring
+		 * reset; Mesa then aborts the process) when Teams replaced a session, which a standalone replay of its
+		 * calls no longer does with a device per encoder. Likely the radeonsi screen and GPU address space that
+		 * the process's OpenGL shares with VAAPI; encoding in a separate process would isolate it. */
 		const char *setting = getenv("DARLING_VIDEOTOOLBOX_HARDWARE");
-		if (setting != NULL && !strcmp(setting, "0")) {
-			fprintf(stderr, "VideoToolbox: DARLING_VIDEOTOOLBOX_HARDWARE=0, encoding in software\n");
+		if (setting == NULL || !strcmp(setting, "0"))
+			return;
+		if (setting != NULL && !strcmp(setting, "software")) {
+			fprintf(stderr, "VideoToolbox: DARLING_VIDEOTOOLBOX_HARDWARE=software, the hardware encoders encode in software\n");
 			return;
 		}
-		int r = av_hwdevice_ctx_create(&vaDevice, AV_HWDEVICE_TYPE_VAAPI, getenv("DARLING_VAAPI_DEVICE"), NULL, 0);
-		if (r < 0) {
-			fprintf(stderr, "VideoToolbox: no VAAPI device (%s), encoding in software\n", av_err2str(r));
-			vaDevice = NULL;
+		AVBufferRef *device = open_device();
+		if (device == NULL) {
+			fprintf(stderr, "VideoToolbox: encoding in software\n");
 			return;
 		}
 		for (int i = 0; i < 2; i++) {
 			const char *name = i == 0 ? "h264_vaapi" : "hevc_vaapi";
 			const AVCodec *codec = avcodec_find_encoder_by_name(name);
 			AVBufferRef *frames = NULL;
-			AVCodecContext *c = codec ? alloc_hw_context(codec, 320, 240, &frames) : NULL;
+			AVCodecContext *c = codec ? alloc_hw_context(device, codec, 320, 240, &frames) : NULL;
 			if (c != NULL) {
 				c->time_base = (AVRational){ 1, 30 };
 				c->log_level_offset = 24; /* a trial: quiet */
@@ -206,6 +233,7 @@ static void probe_hardware(void)
 				fprintf(stderr, "VideoToolbox: %s does not open on this device, %s encoding in software\n",
 				        name, i == 0 ? "H.264" : "HEVC");
 		}
+		av_buffer_unref(&device);
 	});
 }
 
@@ -561,23 +589,46 @@ static bool profile_level_valid(CMVideoCodecType codec, CFStringRef s)
 	return rest[0] >= '1' && rest[0] <= '5' && rest[1] == '_' && rest[2] >= '0' && rest[2] <= '9' && rest[3] == 0;
 }
 
-typedef enum { PK_BOOL, PK_NUMBER, PK_STRING, PK_ARRAY, PK_DICT, PK_PROFILE } PropKind;
+typedef enum { PK_BOOL, PK_NUMBER, PK_STRING, PK_ARRAY, PK_DICT, PK_PROFILE, PK_DATA } PropKind;
 
-static const struct { const char *key; PropKind kind; } supportedProps[] = {
+/* Which encoders have a property (0: all). */
+enum { ONLY_LOW_LATENCY = 1, NOT_LOW_LATENCY = 2 };
+
+/* The settable properties. Those of the low-latency encoder, its defaults and that it lacks MaxFrameDelayCount
+ * were observed on macOS 27.2.1. Several are taken and kept without effect here: ReferenceBufferCount and
+ * the base layer fractions (no temporal layers: every frame is in the base layer), PixelTransferProperties,
+ * CalculateMeanSquaredError (no QualityMetrics), and the HDR metadata (8-bit SDR output). */
+static const struct { const char *key; PropKind kind; int size; int only; } supportedProps[] = {
 	{ "RealTime", PK_BOOL },
 	{ "AllowFrameReordering", PK_BOOL },
 	{ "AverageBitRate", PK_NUMBER },
 	{ "MaxKeyFrameInterval", PK_NUMBER },
 	{ "MaxKeyFrameIntervalDuration", PK_NUMBER },
 	{ "ExpectedFrameRate", PK_NUMBER },
-	{ "MaxFrameDelayCount", PK_NUMBER },
+	{ "MaxFrameDelayCount", PK_NUMBER, 0, NOT_LOW_LATENCY },
 	{ "DataRateLimits", PK_ARRAY },
 	{ "ProfileLevel", PK_PROFILE },
 	{ "ColorPrimaries", PK_STRING },
 	{ "TransferFunction", PK_STRING },
 	{ "YCbCrMatrix", PK_STRING },
 	{ "PixelAspectRatio", PK_DICT },
+	{ "MasteringDisplayColorVolume", PK_DATA, 24 },
+	{ "ContentLightLevelInfo", PK_DATA, 4 },
+	{ "HDRMetadataInsertionMode", PK_STRING },
+	{ "PixelTransferProperties", PK_DICT },
+	{ "MinAllowedFrameQP", PK_NUMBER },
+	{ "MaxAllowedFrameQP", PK_NUMBER },
+	{ "ReferenceBufferCount", PK_NUMBER, 0, ONLY_LOW_LATENCY },
+	{ "BaseLayerFrameRateFraction", PK_NUMBER, 0, ONLY_LOW_LATENCY },
+	{ "BaseLayerBitRateFraction", PK_NUMBER, 0, ONLY_LOW_LATENCY },
+	{ "CalculateMeanSquaredError", PK_BOOL, 0, ONLY_LOW_LATENCY },
 };
+
+static bool prop_available(VTCompressionSessionRef s, int idx)
+{
+	int only = supportedProps[idx].only;
+	return only == 0 || (only == ONLY_LOW_LATENCY) == (s->kind == ENC_LOW_LATENCY);
+}
 
 static int find_prop(CFStringRef key)
 {
@@ -595,6 +646,21 @@ static bool is_session(VTSessionRef s)
 	return s != NULL && CFGetTypeID(s) == VTCompressionSessionGetTypeID();
 }
 
+/* Long-term references (kVTCompressionPropertyKey_EnableLTR), which the low-latency encoder supports on macOS
+ * (Microsoft Teams turns them on and gives up on the encoder without). macOS marks some frames as long-term
+ * references (kVTSampleAttachmentKey_RequireLTRAcknowledgementToken), the client acknowledges those the receiver
+ * got, and a ForceLTRRefresh frame then refers only to an acknowledged one. FFmpeg's encoders do not let us
+ * choose references, so no frame is marked (which frames are is the encoder's choice) and a refresh is a key
+ * frame, marked ReferenceWasRefreshed as on macOS: always decodable, only larger. */
+static bool ltr_enabled(VTCompressionSessionRef s)
+{
+	pthread_mutex_lock(&s->lock);
+	CFTypeRef v = CFDictionaryGetValue(s->props, kVTCompressionPropertyKey_EnableLTR);
+	bool on = s->kind == ENC_LOW_LATENCY && (v != NULL ? CFBooleanGetValue(v) : s->codecType == kCMVideoCodecType_H264);
+	pthread_mutex_unlock(&s->lock);
+	return on;
+}
+
 OSStatus VTCompressionSessionSetPropertyInternal(VTSessionRef sessionRef, CFStringRef key, CFTypeRef value)
 {
 	VTCS s = (VTCS)sessionRef;
@@ -610,9 +676,20 @@ OSStatus VTCompressionSessionSetPropertyInternal(VTSessionRef sessionRef, CFStri
 		st = kVTPropertyReadOnlyErr;
 	} else if (CFEqual(key, kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder)) {
 		st = s->kind == ENC_HARDWARE ? kVTPropertyReadOnlyErr : kVTPropertyNotSupportedErr;
+	} else if (CFEqual(key, kVTCompressionPropertyKey_EnableLTR)) {
+		if (s->kind != ENC_LOW_LATENCY)
+			st = kVTPropertyNotSupportedErr;
+		else if (value != NULL && CFGetTypeID(value) != CFBooleanGetTypeID())
+			st = kVTParameterErr;
+		else if (value == NULL)
+			CFDictionaryRemoveValue(s->props, key);
+		else
+			CFDictionarySetValue(s->props, key, value);
+	} else if (CFEqual(key, kVTCompressionPropertyKey_SupportsBaseFrameQP)) {
+		st = s->kind == ENC_LOW_LATENCY ? kVTPropertyReadOnlyErr : kVTPropertyNotSupportedErr;
 	} else {
 		int idx = find_prop(key);
-		if (idx < 0) {
+		if (idx < 0 || !prop_available(s, idx)) {
 			st = kVTPropertyNotSupportedErr;
 		} else {
 			CFTypeID t = value ? CFGetTypeID(value) : 0;
@@ -624,6 +701,7 @@ OSStatus VTCompressionSessionSetPropertyInternal(VTSessionRef sessionRef, CFStri
 			case PK_ARRAY: ok = t == CFArrayGetTypeID(); break;
 			case PK_DICT: ok = t == CFDictionaryGetTypeID(); break;
 			case PK_PROFILE: ok = t == CFStringGetTypeID() && profile_level_valid(s->codecType, value); break;
+			case PK_DATA: ok = t == CFDataGetTypeID() && CFDataGetLength(value) == supportedProps[idx].size; break;
 			}
 			if (value == NULL || ok) {
 				if (value == NULL)
@@ -683,16 +761,41 @@ OSStatus VTCompressionSessionCopyPropertyInternal(VTSessionRef sessionRef, CFStr
 			*res = CFRetain(kCFBooleanTrue);
 		else
 			st = kVTPropertyNotSupportedErr;
-	} else {
-		int idx = find_prop(key);
-		if (idx < 0) {
+	} else if (CFEqual(key, kVTCompressionPropertyKey_EnableLTR)) {
+		if (s->kind != ENC_LOW_LATENCY) {
 			st = kVTPropertyNotSupportedErr;
 		} else {
+			/* macOS: on by default for H.264, off for HEVC. */
+			CFTypeRef v = CFDictionaryGetValue(s->props, key);
+			*res = CFRetain(v ? v : s->codecType == kCMVideoCodecType_H264 ? kCFBooleanTrue : kCFBooleanFalse);
+		}
+	} else if (CFEqual(key, kVTCompressionPropertyKey_SupportsBaseFrameQP)) {
+		if (s->kind == ENC_LOW_LATENCY)
+			*res = CFRetain(kCFBooleanTrue);
+		else
+			st = kVTPropertyNotSupportedErr;
+	} else {
+		int idx = find_prop(key);
+		if (idx < 0 || !prop_available(s, idx)) {
+			st = kVTPropertyNotSupportedErr;
+		} else {
+			const char *name = supportedProps[idx].key;
 			CFTypeRef v = CFDictionaryGetValue(s->props, key);
 			if (v != NULL) {
 				*res = CFRetain(v);
-			} else if (supportedProps[idx].kind == PK_BOOL && !strcmp(supportedProps[idx].key, "AllowFrameReordering")) {
-				*res = CFRetain(kCFBooleanTrue);
+			} else if (!strcmp(name, "AllowFrameReordering")) {
+				*res = CFRetain(s->kind == ENC_LOW_LATENCY ? kCFBooleanFalse : kCFBooleanTrue);
+			} else if (!strcmp(name, "CalculateMeanSquaredError")) {
+				*res = CFRetain(kCFBooleanFalse);
+			} else if (!strcmp(name, "ReferenceBufferCount") || !strcmp(name, "MaxAllowedFrameQP")) {
+				int32_t d = -1;
+				*res = CFNumberCreate(allocator, kCFNumberSInt32Type, &d);
+			} else if (!strcmp(name, "MinAllowedFrameQP")) {
+				int64_t d = -1;
+				*res = CFNumberCreate(allocator, kCFNumberSInt64Type, &d);
+			} else if (!strcmp(name, "BaseLayerFrameRateFraction") || !strcmp(name, "BaseLayerBitRateFraction")) {
+				double d = !strcmp(name, "BaseLayerBitRateFraction") ? 0.6 : -1.0;
+				*res = CFNumberCreate(allocator, kCFNumberFloat64Type, &d);
 			} else if (!strcmp(supportedProps[idx].key, "ExpectedFrameRate")) {
 				double d = 30.0;
 				*res = CFNumberCreate(allocator, kCFNumberFloat64Type, &d);
@@ -715,6 +818,8 @@ OSStatus VTCompressionSessionCopySupportedPropertyDictionaryInternal(VTSessionRe
 	CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
 		&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	for (size_t i = 0; i < sizeof(supportedProps) / sizeof(supportedProps[0]); i++) {
+		if (!prop_available(s, (int)i))
+			continue;
 		CFMutableDictionaryRef e = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
 			&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 		if (supportedProps[i].kind == PK_PROFILE) {
@@ -746,6 +851,10 @@ OSStatus VTCompressionSessionCopySupportedPropertyDictionaryInternal(VTSessionRe
 	CFDictionarySetValue(d, kVTCompressionPropertyKey_EncoderID, empty);
 	if (s->kind == ENC_HARDWARE)
 		CFDictionarySetValue(d, kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, empty);
+	if (s->kind == ENC_LOW_LATENCY) {
+		CFDictionarySetValue(d, kVTCompressionPropertyKey_EnableLTR, empty);
+		CFDictionarySetValue(d, kVTCompressionPropertyKey_SupportsBaseFrameQP, empty);
+	}
 	CFRelease(empty);
 	*out = d;
 	return noErr;
@@ -762,10 +871,19 @@ static void free_item(EncItem *it)
 
 static void close_encoder(VTCS s)
 {
-	if (s->avctx) avcodec_free_context(&s->avctx);
+	if (s->avctx) {
+		/* Wait for the frames still being encoded (their output is dropped): freeing a VAAPI encoder while the GPU
+		 * still encodes into its buffers corrupted the next session's and hung the video engine (Radeon 890M,
+		 * a VCN ring timeout as soon as Microsoft Teams replaced a session, which it invalidates mid-stream). */
+		if (s->packet != NULL && avcodec_send_frame(s->avctx, NULL) >= 0)
+			while (avcodec_receive_packet(s->avctx, s->packet) >= 0)
+				av_packet_unref(s->packet);
+		avcodec_free_context(&s->avctx);
+	}
 	if (s->frame) av_frame_free(&s->frame);
 	if (s->packet) av_packet_free(&s->packet);
 	av_buffer_unref(&s->hwFrames);
+	av_buffer_unref(&s->device);
 	if (s->openedProps) { CFRelease(s->openedProps); s->openedProps = NULL; }
 	EncItem *it = s->pendHead;
 	while (it) { EncItem *n = it->next; free_item(it); it = n; }
@@ -886,13 +1004,17 @@ OSStatus VTCompressionSessionCreate(CFAllocatorRef allocator, int32_t width, int
 	}
 	const AVCodec *codec = (enable || require) ? find_hw_encoder(id) : NULL;
 	bool hardware = codec != NULL;
+	/* DARLING_VIDEOTOOLBOX_HARDWARE=software: the hardware and low-latency encoders exist but use libx264/libx265
+	 * (for GPUs whose VAAPI encoder misbehaves, and to debug without the GPU). */
+	const char *setting = getenv("DARLING_VIDEOTOOLBOX_HARDWARE");
+	bool softwareAsHardware = setting != NULL && !strcmp(setting, "software") && (enable || require);
 	if (codec == NULL) {
-		if (require)
+		if (require && !softwareAsHardware)
 			return kVTCouldNotFindVideoEncoderErr;
 		codec = find_encoder(id);
 		if (codec == NULL)
 			return kVTCouldNotFindVideoEncoderErr;
-		if (kind == ENC_HARDWARE)
+		if (kind == ENC_HARDWARE && !softwareAsHardware)
 			kind = ENC_SOFTWARE;
 	}
 
@@ -958,6 +1080,31 @@ static bool get_prop_bool(VTCS s, const char *key, bool def)
 }
 
 /* The rate control settings: these change on a running encoder (see rate_change). */
+/* The constant QP of an encoder without a rate; a frame's BaseFrameQP is an offset from it (see frame_qp). */
+#define BASE_QP 26
+
+/* kVTEncodeFrameOptionKey_BaseFrameQP: the QP of the whole frame, as on macOS (which reports it back as
+ * EncodedFrameAvgQP), given to the encoder as one region of interest covering the frame whose offset is the
+ * difference from BASE_QP (VAAPI: VAEncMiscParameterBufferROI; exact in constant-QP mode). Microsoft Teams does
+ * its own rate control this way, as SupportsBaseFrameQP says it can. */
+static void frame_qp(AVFrame *frame, int qp)
+{
+	av_frame_remove_side_data(frame, AV_FRAME_DATA_REGIONS_OF_INTEREST);
+	if (qp < 0)
+		return;
+	AVFrameSideData *sd = av_frame_new_side_data(frame, AV_FRAME_DATA_REGIONS_OF_INTEREST, sizeof(AVRegionOfInterest));
+	if (sd == NULL)
+		return;
+	AVRegionOfInterest *roi = (AVRegionOfInterest *)sd->data;
+	memset(roi, 0, sizeof(*roi));
+	roi->self_size = sizeof(*roi);
+	roi->top = 0;
+	roi->bottom = frame->height;
+	roi->left = 0;
+	roi->right = frame->width;
+	roi->qoffset = av_make_q(qp - BASE_QP, 51);
+}
+
 static bool rate_key(CFStringRef key)
 {
 	return CFEqual(key, kVTCompressionPropertyKey_AverageBitRate) || CFEqual(key, kVTCompressionPropertyKey_DataRateLimits);
@@ -1001,7 +1148,9 @@ static OSStatus open_encoder(VTCS s)
 	if (s->openedProps)
 		CFRelease(s->openedProps);
 	s->openedProps = CFDictionaryCreateCopy(NULL, s->props);
-	double fps = 30, bitrate = 0, keyint = 0, keydur = 0;
+	double fps = 30, bitrate = 0, keyint = 0, keydur = 0, minQP = -1, maxQP = -1;
+	get_prop_number(s, "MinAllowedFrameQP", &minQP);
+	get_prop_number(s, "MaxAllowedFrameQP", &maxQP);
 	get_prop_number(s, "ExpectedFrameRate", &fps);
 	get_prop_number(s, "AverageBitRate", &bitrate);
 	get_prop_number(s, "MaxKeyFrameInterval", &keyint);
@@ -1025,7 +1174,8 @@ static OSStatus open_encoder(VTCS s)
 		fps = 30;
 	AVCodecContext *c;
 	if (s->hardware) {
-		c = alloc_hw_context(s->codec, s->codedWidth, s->codedHeight, &s->hwFrames);
+		s->device = open_device();
+		c = s->device ? alloc_hw_context(s->device, s->codec, s->codedWidth, s->codedHeight, &s->hwFrames) : NULL;
 	} else {
 		c = avcodec_alloc_context3(s->codec);
 		if (c != NULL) {
@@ -1034,8 +1184,10 @@ static OSStatus open_encoder(VTCS s)
 			c->pix_fmt = AV_PIX_FMT_YUV420P;
 		}
 	}
-	if (c == NULL)
+	if (c == NULL) {
+		av_buffer_unref(&s->device);
 		return kVTAllocationFailedErr;
+	}
 	c->time_base = (AVRational){ 1, (int)(fps + 0.5) };
 	c->framerate = (AVRational){ (int)(fps + 0.5), 1 };
 	c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
@@ -1043,6 +1195,10 @@ static OSStatus open_encoder(VTCS s)
 	if (s->fullRange)
 		c->color_range = AVCOL_RANGE_JPEG;
 	set_rate_control(s, c, bitrate, lowLatency);
+	if (minQP > 0)
+		c->qmin = (int)minQP;
+	if (maxQP > 0)
+		c->qmax = (int)maxQP;
 	int gop = keyint > 0 ? (int)keyint : (keydur > 0 ? (int)(keydur * fps + 0.5) : 250);
 	c->gop_size = gop < 1 ? 1 : gop;
 	/* No B-frames on the GPU: on a Radeon 890M (radeonsi, Mesa 26.2) B-frames with a key frame forced mid-GOP
@@ -1067,8 +1223,13 @@ static OSStatus open_encoder(VTCS s)
 			if (lv && lv > profile && lv[-1] >= '0' && lv[-1] <= '9' && sscanf(lv - 2, "%d_%d", &major, &minor) == 2)
 				c->level = major * 10 + minor;
 		}
-		if (bitrate > 0)
+		if (bitrate > 0) {
 			av_opt_set(c->priv_data, "rc_mode", lowLatency ? "CBR" : "VBR", 0);
+		} else {
+			/* No rate: the client sets each frame's QP (BaseFrameQP, as an offset from this one), or it stays. */
+			av_opt_set(c->priv_data, "rc_mode", "CQP", 0);
+			c->global_quality = BASE_QP;
+		}
 		/* One frame in flight for calls: each frame comes out before the next goes in. */
 		av_opt_set_int(c->priv_data, "async_depth", realtime ? 1 : 2, 0);
 		av_opt_set_int(c->priv_data, "sei", 0, 0);
@@ -1094,6 +1255,7 @@ static OSStatus open_encoder(VTCS s)
 		fprintf(stderr, "VideoToolbox: %s does not open at %dx%d (%s)\n", s->codec->name, s->codedWidth, s->codedHeight, av_err2str(opened));
 		avcodec_free_context(&c);
 		av_buffer_unref(&s->hwFrames);
+		av_buffer_unref(&s->device);
 		return kVTVideoEncoderMalfunctionErr;
 	}
 	s->avctx = c;
@@ -1109,6 +1271,7 @@ static OSStatus open_encoder(VTCS s)
 	s->frame->width = c->width;
 	s->frame->height = c->height;
 	if (av_frame_get_buffer(s->frame, 0) < 0) {
+		fprintf(stderr, "VideoToolbox: no frame buffer of %dx%d\n", c->width, c->height);
 		close_encoder(s);
 		return kVTAllocationFailedErr;
 	}
@@ -1270,8 +1433,25 @@ static void emit_packet(VTCS s, AVPacket *pkt)
 				CFDictionarySetValue(a, kCMSampleAttachmentKey_NotSync, kCFBooleanTrue);
 			else if (s->codecId == AV_CODEC_ID_HEVC)
 				CFDictionarySetValue(a, kCMSampleAttachmentKey_NotSync, kCFBooleanFalse);
+			if (it->ltrRefresh)
+				CFDictionarySetValue(a, CFSTR("ReferenceWasRefreshed"), kCFBooleanTrue);
 			if (nonRef && CMTimeCompare(it->pts, dts) < 0)
 				CFDictionarySetValue(a, kCMSampleAttachmentKey_IsDependedOnByOthers, kCFBooleanFalse);
+			if (s->kind == ENC_LOW_LATENCY) {
+				/* macOS's low-latency encoder marks every frame (Microsoft Teams reads these without checking
+				 * they are there): all are references, in the base layer. */
+				int32_t layer = 0;
+				CFNumberRef layerNumber = CFNumberCreate(NULL, kCFNumberSInt32Type, &layer);
+				CFDictionarySetValue(a, kCMSampleAttachmentKey_IsDependedOnByOthers, kCFBooleanTrue);
+				CFDictionarySetValue(a, CFSTR("TemporalID"), layerNumber);
+				if (it->baseQP >= 0 && s->targetRate <= 0) {
+					int32_t qp = it->baseQP;
+					CFNumberRef qpNumber = CFNumberCreate(NULL, kCFNumberSInt32Type, &qp);
+					CFDictionarySetValue(a, CFSTR("EncodedFrameAvgQP"), qpNumber);
+					CFRelease(qpNumber);
+				}
+				CFRelease(layerNumber);
+			}
 		}
 	}
 	pthread_mutex_lock(&s->lock);
@@ -1481,14 +1661,20 @@ static void encode_item(VTCS s, EncItem *it)
 	if (st == noErr && s->hardware) {
 		/* Into a GPU surface. */
 		input = av_frame_alloc();
-		if (input == NULL || av_hwframe_get_buffer(s->hwFrames, input, 0) < 0 || av_hwframe_transfer_data(input, s->frame, 0) < 0)
+		int r = input == NULL ? AVERROR(ENOMEM) : av_hwframe_get_buffer(s->hwFrames, input, 0);
+		if (r >= 0)
+			r = av_hwframe_transfer_data(input, s->frame, 0);
+		if (r < 0) {
+			fprintf(stderr, "VideoToolbox: a frame cannot be uploaded to the GPU (%s)\n", av_err2str(r));
 			st = kVTVideoEncoderMalfunctionErr;
+		}
 	}
 	if (st == noErr) {
 		it->seq = s->nextSeq++;
 		input->pts = it->seq;
 		input->duration = 1;
 		input->pict_type = it->forceKey ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
+		frame_qp(input, s->targetRate > 0 ? -1 : it->baseQP);
 		int sent = avcodec_send_frame(s->avctx, input);
 		if (input != s->frame)
 			av_frame_free(&input);
@@ -1587,9 +1773,21 @@ static OSStatus submit(VTCS s, CVImageBufferRef buf, CMTime pts, CMTime dur, CFD
 	it->pts = pts;
 	it->duration = dur;
 	it->refcon = refcon;
+	it->baseQP = -1;
 	if (props != NULL) {
+		CFTypeRef qp = CFDictionaryGetValue(props, kVTEncodeFrameOptionKey_BaseFrameQP);
+		int32_t value;
+		if (qp != NULL && CFGetTypeID(qp) == CFNumberGetTypeID() && s->kind == ENC_LOW_LATENCY
+		    && CFNumberGetValue(qp, kCFNumberSInt32Type, &value) && value >= 1 && value <= 51)
+			it->baseQP = value;
 		CFTypeRef fk = CFDictionaryGetValue(props, kVTEncodeFrameOptionKey_ForceKeyFrame);
 		it->forceKey = fk != NULL && CFGetTypeID(fk) == CFBooleanGetTypeID() && CFBooleanGetValue(fk);
+		/* LTR (see ltr_supported): a refresh is a key frame, which refers to nothing the receiver could have lost. */
+		CFTypeRef refresh = CFDictionaryGetValue(props, kVTEncodeFrameOptionKey_ForceLTRRefresh);
+		if (refresh != NULL && CFGetTypeID(refresh) == CFBooleanGetTypeID() && CFBooleanGetValue(refresh) && ltr_enabled(s)) {
+			it->forceKey = true;
+			it->ltrRefresh = true;
+		}
 	}
 	if (handler)
 		it->handler = Block_copy(handler);

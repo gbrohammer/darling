@@ -22,7 +22,8 @@
 // specification) gets the low-latency encoder "com.apple.videotoolbox.videoencoder.h264.rtvc", which does not
 // answer UsingHardwareAcceleratedVideoEncoder (kVTPropertyNotSupportedErr). It delivers frames in order without
 // reordering (decode time = presentation time), keeps parameter sets out of the samples, makes a key frame
-// when asked, follows a bit rate change mid-stream, and may drop a frame to hold the rate (status 0,
+// when asked, takes EnableLTR and marks the frame after ForceLTRRefresh ReferenceWasRefreshed (macOS refers it to
+// an acknowledged long-term reference, Darling makes it a key frame), follows a bit rate change mid-stream, and may drop a frame to hold the rate (status 0,
 // kVTEncodeInfo_FrameDropped, no sample). Without a specification the hardware encoder ("...ave.avc") is used
 // and says so; EnableHardwareAcceleratedVideoEncoder false gives the software one ("...h264"), which does not
 // answer the property either. Expected values observed on macOS 27.2.1 (arm64).
@@ -47,7 +48,7 @@ static int failures;
 
 typedef struct {
 	pthread_mutex_t lock;
-	int count, errors, dropped, outOfOrder, reordered, withParameterSets, keyFrames, keyAt30;
+	int count, errors, dropped, refreshed, unmarked, qpMatches, outOfOrder, reordered, withParameterSets, keyFrames, keyAt30;
 	int64_t lastPts;
 	size_t bytesFirstHalf, bytesSecondHalf;
 } Out;
@@ -73,6 +74,12 @@ static void callback(void *ref, void *frameRef, OSStatus status, VTEncodeInfoFla
 		bool key = a == NULL || !CFDictionaryContainsKey(a, kCMSampleAttachmentKey_NotSync)
 			|| !CFBooleanGetValue(CFDictionaryGetValue(a, kCMSampleAttachmentKey_NotSync));
 		o->keyFrames += key;
+		if (a == NULL || CFDictionaryGetValue(a, kCMSampleAttachmentKey_IsDependedOnByOthers) != kCFBooleanTrue
+		    || CFDictionaryGetValue(a, kCMSampleAttachmentKey_DependsOnOthers) == NULL
+		    || CFDictionaryGetValue(a, CFSTR("TemporalID")) == NULL)
+			o->unmarked++;
+		if (index >= 45 && o->refreshed == 0)
+			o->refreshed = a && CFDictionaryGetValue(a, CFSTR("ReferenceWasRefreshed")) == kCFBooleanTrue ? 1 : -1;
 		if (index >= 30 && o->keyAt30 == 0)
 			o->keyAt30 = key ? 1 : -1; // the first frame delivered from the forced one on
 		CMBlockBufferRef bb = CMSampleBufferGetDataBuffer(sb);
@@ -89,6 +96,12 @@ static void callback(void *ref, void *frameRef, OSStatus status, VTEncodeInfoFla
 		free(data);
 		if (getenv("VERBOSE"))
 			printf("frame %d: %zu bytes%s\n", index, length, key ? ", key frame" : "");
+		CFNumberRef avgQP = a ? CFDictionaryGetValue(a, CFSTR("EncodedFrameAvgQP")) : NULL;
+		int reported = -1;
+		if (avgQP)
+			CFNumberGetValue(avgQP, kCFNumberIntType, &reported);
+		if (reported == (index < NFRAMES / 2 ? 20 : 45))
+			o->qpMatches++;
 		if (index < NFRAMES / 2)
 			o->bytesFirstHalf += length;
 		else
@@ -155,6 +168,7 @@ static int usingHardware(VTCompressionSessionRef s, char *encoderID, size_t size
 int main(void)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
+	setenv("DARLING_VIDEOTOOLBOX_HARDWARE", "1", 0); // Darling: VAAPI is opt-in for now
 
 	CFArrayRef list = NULL;
 	VTCopyVideoEncoderList(NULL, &list);
@@ -191,6 +205,33 @@ int main(void)
 	CHECK(hw == -2 && !strcmp(encoderID, "com.apple.videotoolbox.videoencoder.h264.rtvc"),
 	      "the low-latency encoder %s, which does not answer UsingHardwareAcceleratedVideoEncoder (%d)", encoderID, hw);
 
+	// The properties Teams sets on it, with macOS's defaults.
+	CFNumberRef count = NULL, fraction = NULL;
+	CFBooleanRef reorder = NULL;
+	VTSessionCopyProperty(s, kVTCompressionPropertyKey_ReferenceBufferCount, NULL, &count);
+	VTSessionCopyProperty(s, kVTCompressionPropertyKey_BaseLayerBitRateFraction, NULL, &fraction);
+	VTSessionCopyProperty(s, kVTCompressionPropertyKey_AllowFrameReordering, NULL, &reorder);
+	int32_t countValue = 0;
+	double fractionValue = 0;
+	if (count) CFNumberGetValue(count, kCFNumberSInt32Type, &countValue);
+	if (fraction) CFNumberGetValue(fraction, kCFNumberFloat64Type, &fractionValue);
+	CHECK(countValue == -1 && fractionValue > 0.59 && fractionValue < 0.61 && reorder == kCFBooleanFalse,
+	      "defaults: ReferenceBufferCount -1, BaseLayerBitRateFraction 0.6, AllowFrameReordering false");
+	if (count) CFRelease(count);
+	if (fraction) CFRelease(fraction);
+	if (reorder) CFRelease(reorder);
+	float one = 1.0f;
+	CFNumberRef oneNumber = CFNumberCreate(NULL, kCFNumberFloat32Type, &one);
+	st = VTSessionSetProperty(s, kVTCompressionPropertyKey_BaseLayerFrameRateFraction, oneNumber);
+	CHECK(st == noErr, "it takes BaseLayerFrameRateFraction (%d)", (int) st);
+	CFRelease(oneNumber);
+	int32_t delay = 0;
+	CFNumberRef delayNumber = CFNumberCreate(NULL, kCFNumberSInt32Type, &delay);
+	st = VTSessionSetProperty(s, kVTCompressionPropertyKey_MaxFrameDelayCount, delayNumber);
+	CHECK(st == kVTPropertyNotSupportedErr, "it has no MaxFrameDelayCount (%d)", (int) st);
+	CFRelease(delayNumber);
+	st = VTSessionSetProperty(s, kVTCompressionPropertyKey_EnableLTR, kCFBooleanTrue);
+	CHECK(st == noErr, "it takes EnableLTR (%d)", (int) st);
 	VTSessionSetProperty(s, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
 	VTSessionSetProperty(s, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedHigh_AutoLevel);
 	setNumber(s, kVTCompressionPropertyKey_AverageBitRate, 2000000);
@@ -201,8 +242,9 @@ int main(void)
 			setNumber(s, kVTCompressionPropertyKey_AverageBitRate, 300000);
 		CVPixelBufferRef pb = frame(i);
 		CFDictionaryRef props = NULL;
-		if (i == 30) {
-			const void *k[] = { kVTEncodeFrameOptionKey_ForceKeyFrame }, *v[] = { kCFBooleanTrue };
+		if (i == 30 || i == 45) {
+			const void *k[] = { i == 30 ? kVTEncodeFrameOptionKey_ForceKeyFrame : kVTEncodeFrameOptionKey_ForceLTRRefresh },
+			           *v[] = { kCFBooleanTrue };
 			props = CFDictionaryCreate(NULL, k, v, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 		}
 		VTCompressionSessionEncodeFrame(s, pb, CMTimeMake(i, 30), CMTimeMake(1, 30), props, (void *) (intptr_t) i, NULL);
@@ -216,12 +258,50 @@ int main(void)
 	       out.errors, out.dropped, out.bytesFirstHalf, out.bytesSecondHalf, out.keyFrames);
 	CHECK(out.count == NFRAMES && out.errors == 0 && out.dropped < NFRAMES * 3 / 4,
 	      "every frame is answered without error, also across the bit rate change (%d dropped)", out.dropped);
+	CHECK(out.unmarked == 0, "every sample says IsDependedOnByOthers (true), DependsOnOthers and TemporalID (%d do not)", out.unmarked);
 	CHECK(out.outOfOrder == 0 && out.reordered == 0, "frames come out in order, decode time = presentation time");
 	CHECK(out.withParameterSets == 0, "no SPS/PPS inside the samples (%d)", out.withParameterSets);
-	CHECK(out.keyAt30 == 1 && out.keyFrames == 2, "the first frame and the forced one are the key frames (%d)", out.keyFrames);
+	CHECK(out.keyAt30 == 1 && out.keyFrames >= 2, "the first frame and the forced one are key frames (%d)", out.keyFrames);
+	CHECK(out.refreshed == 1, "the frame after ForceLTRRefresh says ReferenceWasRefreshed");
 	CHECK(out.bytesSecondHalf * 2 < out.bytesFirstHalf, "the lower bit rate takes effect");
 	VTCompressionSessionInvalidate(s);
 	CFRelease(s);
+
+	// BaseFrameQP: with no bit rate set, each frame is encoded at the QP given with it, which comes back as
+	// EncodedFrameAvgQP (Microsoft Teams controls the rate this way).
+	s = NULL;
+	Out qpOut = { PTHREAD_MUTEX_INITIALIZER, .lastPts = -1 };
+	CFDictionaryRef lowLatency = spec(true, true, -1);
+	VTCompressionSessionCreate(NULL, W, H, kCMVideoCodecType_H264, lowLatency, NULL, NULL, callback, &qpOut, &s);
+	CFRelease(lowLatency);
+	CFBooleanRef supports = NULL;
+	if (s)
+		VTSessionCopyProperty(s, kVTCompressionPropertyKey_SupportsBaseFrameQP, NULL, &supports);
+	CHECK(supports == kCFBooleanTrue, "the low-latency encoder supports BaseFrameQP");
+	if (supports)
+		CFRelease(supports);
+	for (int i = 0; s && i < NFRAMES; i++) {
+		CVPixelBufferRef pb = frame(i);
+		int32_t qp = i < NFRAMES / 2 ? 20 : 45;
+		CFNumberRef qpNumber = CFNumberCreate(NULL, kCFNumberSInt32Type, &qp);
+		const void *k[] = { kVTEncodeFrameOptionKey_BaseFrameQP }, *v[] = { qpNumber };
+		CFDictionaryRef props = CFDictionaryCreate(NULL, k, v, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		VTCompressionSessionEncodeFrame(s, pb, CMTimeMake(i, 30), CMTimeMake(1, 30), props, (void *) (intptr_t) i, NULL);
+		CFRelease(props);
+		CFRelease(qpNumber);
+		CVPixelBufferRelease(pb);
+		usleep(33333);
+	}
+	if (s) {
+		VTCompressionSessionCompleteFrames(s, kCMTimeInvalid);
+		VTCompressionSessionInvalidate(s);
+		CFRelease(s);
+	}
+	printf("BaseFrameQP: %d frames, %d dropped, QP 20 %zu bytes, QP 45 %zu bytes, QPs reported %d/%d\n", qpOut.count, qpOut.dropped,
+	       qpOut.bytesFirstHalf, qpOut.bytesSecondHalf, qpOut.qpMatches, qpOut.count - qpOut.dropped);
+	CHECK(qpOut.count == NFRAMES && qpOut.errors == 0, "every frame with a BaseFrameQP is answered without error");
+	CHECK(qpOut.qpMatches > 0 && qpOut.qpMatches == qpOut.count - qpOut.dropped, "EncodedFrameAvgQP is the BaseFrameQP of each frame");
+	CHECK(qpOut.bytesSecondHalf * 3 < qpOut.bytesFirstHalf, "QP 45 makes much smaller frames than QP 20");
 
 	// Without a specification hardware is used when there is one; EnableHardwareAcceleratedVideoEncoder false turns it off.
 	s = NULL;
