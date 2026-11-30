@@ -106,8 +106,19 @@ int main(void)
 	GLint viewport[4] = { 0, 0, 0, 0 };
 	glGetIntegerv(GL_VIEWPORT, viewport);
 	CGRect bounds = CGDisplayBounds(main_display);
-	CHECK_EQ(viewport[2], (long) bounds.size.width);
-	CHECK_EQ(viewport[3], (long) bounds.size.height);
+	CGDisplayModeRef mode = CGDisplayCopyDisplayMode(main_display);
+	int scaled = mode != NULL && CGDisplayModeGetPixelWidth(mode) != CGDisplayModeGetWidth(mode);
+	CGDisplayModeRelease(mode);
+	if (!scaled) {
+		CHECK_EQ(viewport[2], (long) bounds.size.width);
+		CHECK_EQ(viewport[3], (long) bounds.size.height);
+	} else {
+		// A display with a backing scale: the drawable covers the whole display in device pixels, one scale on
+		// both axes (Darling at a fractional scale: 3840 x 2160 pixels for bounds of 2261.6 x 1272.15 points).
+		double sx = viewport[2] / bounds.size.width, sy = viewport[3] / bounds.size.height;
+		CHECK(sx >= 1 && sy >= 1);
+		CHECK(sx - sy < 0.01 && sy - sx < 0.01);
+	}
 
 	glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT);

@@ -1,9 +1,10 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// ScreenCaptureKit has no capture backend: every capture request completes
-// asynchronously, with no content and with SCStreamErrorUserDeclined (-3801),
-// the error an app gets when the user denies screen recording. Configuration
-// objects keep the values apps set on them.
+// ScreenCaptureKit over the desktop's ScreenCast portal (PipeWire), what can be checked without the portal's
+// dialog: shareable content completes asynchronously, with the displays and no error; an output is required;
+// stopping a stream that never started fails with SCStreamErrorAttemptToStopStreamState; configuration objects
+// keep the values apps set on them. (Starting a stream asks the user through the desktop's dialog.)
+// It replaces screencapturekit_declined.m, written when ScreenCaptureKit declined every request.
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <dispatch/dispatch.h>
 #include <stdio.h>
@@ -16,14 +17,14 @@ int main(void)
 {
 	@autoreleasepool {
 		dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-		__block SCShareableContent* content = (SCShareableContent*)1;
-		__block NSError* error = nil;
+		__block SCShareableContent* content = nil;
+		__block NSError* error = (NSError*) 1;
 		__block BOOL calledInline = YES;
 		__block BOOL returned = NO;
 
 		[SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent* c, NSError* e) {
 			calledInline = !returned;
-			content = c;
+			content = [c retain];
 			error = [e retain];
 			dispatch_semaphore_signal(sem);
 		}];
@@ -32,31 +33,33 @@ int main(void)
 		long timedOut = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
 		CHECK(timedOut == 0);
 		CHECK(!calledInline);
-		CHECK(content == nil);
-		CHECK(error != nil);
-		CHECK([[error domain] isEqualToString:SCStreamErrorDomain]);
-		CHECK([error code] == SCStreamErrorUserDeclined);
-		CHECK([error code] == -3801);
-		[error release];
+		CHECK(error == nil);
+		CHECK(content != nil);
+		CHECK([[content displays] count] >= 1);
+		SCDisplay* display = [[content displays] firstObject];
+		CHECK(display == nil || (display.width > 0 && display.height > 0 && display.displayID != 0));
+		[content release];
 
-		// A stream cannot be started either.
 		SCStreamConfiguration* config = [[SCStreamConfiguration alloc] init];
-		SCStream* stream = [[SCStream alloc] initWithFilter:nil configuration:config delegate:nil];
-		__block NSError* startError = nil;
-		[stream startCaptureWithCompletionHandler:^(NSError* e) {
-			startError = [e retain];
+		SCContentFilter* filter = display ? [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]] : nil;
+		SCStream* stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:nil];
+
+		// An output is required.
+		NSError* addError = nil;
+		CHECK(![stream addStreamOutput:nil type:SCStreamOutputTypeScreen sampleHandlerQueue:nil error:&addError]);
+		CHECK([[addError domain] isEqualToString:SCStreamErrorDomain]);
+		CHECK([addError code] == SCStreamErrorInvalidParameter);
+
+		// A stream that never started cannot be stopped; completion handlers are optional.
+		__block NSError* stopError = nil;
+		[stream stopCaptureWithCompletionHandler:^(NSError* e) {
+			stopError = [e retain];
 			dispatch_semaphore_signal(sem);
 		}];
 		timedOut = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
 		CHECK(timedOut == 0);
-		CHECK([startError code] == SCStreamErrorUserDeclined);
-		[startError release];
-
-		NSError* addError = nil;
-		CHECK(![stream addStreamOutput:nil type:SCStreamOutputTypeScreen sampleHandlerQueue:nil error:&addError]);
-		CHECK([addError code] == SCStreamErrorUserDeclined);
-
-		// Completion handlers are optional.
+		CHECK([stopError code] == SCStreamErrorAttemptToStopStreamState);
+		[stopError release];
 		[stream stopCaptureWithCompletionHandler:nil];
 
 		// Properties round-trip.
@@ -69,6 +72,7 @@ int main(void)
 		CHECK(config.queueDepth == 5);
 
 		[stream release];
+		[filter release];
 		[config release];
 		dispatch_release(sem);
 	}
