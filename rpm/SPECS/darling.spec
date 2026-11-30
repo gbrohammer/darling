@@ -60,7 +60,7 @@ BuildRequires:  libglvnd-devel mesa-libGL-devel mesa-libEGL-devel
 BuildRequires:  libxml2-devel elfutils-libelf-devel
 BuildRequires:  libbsd-devel
 BuildRequires:  ffmpeg-devel pulseaudio-libs-devel openssl-devel giflib-devel
-BuildRequires:  libXrandr-devel libXi-devel libXcursor-devel libxkbfile-devel dbus-devel mesa-libGLU-devel
+BuildRequires:  libXrandr-devel libXi-devel libXfixes-devel libXcursor-devel libxkbfile-devel dbus-devel mesa-libGLU-devel
 # Cameras (PipeWire) and the sounds of notifications that are not shown (libcanberra)
 BuildRequires:  pipewire-devel libcanberra
 BuildRequires:  vulkan-headers llvm-devel libcap-devel bash vulkan-loader-devel
