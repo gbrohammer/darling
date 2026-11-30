@@ -471,6 +471,31 @@ static void convert_yuv420_to_rgb32(const AVFrame *frame, uint8_t *dst, size_t d
 	}
 }
 
+// Tables that move 8-bit Y'CbCr samples between video range (Y' 16-235, CbCr 16-240) and full range.
+// False when the frame is already in the output's range.
+static bool range_tables(const AVFrame *frame, bool outputFull, uint8_t luma[256], uint8_t chroma[256])
+{
+	bool frameFull = frame->format == AV_PIX_FMT_YUVJ420P || frame->color_range == AVCOL_RANGE_JPEG;
+	if (frameFull == outputFull)
+		return false;
+	for (int v = 0; v < 256; v++) {
+		if (outputFull) {
+			luma[v] = clamp_u8(((v - 16) * 255 + 109) / 219);
+			chroma[v] = clamp_u8(128 + ((v - 128) * 255 + ((v >= 128) ? 112 : -112)) / 224);
+		} else {
+			luma[v] = clamp_u8(16 + (v * 219 + 127) / 255);
+			chroma[v] = clamp_u8(128 + ((v - 128) * 224 + ((v >= 128) ? 127 : -127)) / 255);
+		}
+	}
+	return true;
+}
+
+static void map_bytes(uint8_t *bytes, size_t count, const uint8_t table[256])
+{
+	for (size_t i = 0; i < count; i++)
+		bytes[i] = table[bytes[i]];
+}
+
 static OSStatus create_pixel_buffer_from_avframe(
 	struct OpaqueVTDecompressionSession *session,
 	AVFrame *frame,
@@ -548,6 +573,14 @@ static OSStatus create_pixel_buffer_from_avframe(
 					duv[2 * x + 1] = sv[x];
 				}
 			}
+		}
+		// The samples are copied as they are; 420f and 420v say which range they are in.
+		uint8_t luma[256], chroma[256];
+		if (range_tables(frame, pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, luma, chroma)) {
+			for (size_t y = 0; y < height; y++)
+				map_bytes(dstY + y * dstStrideY, width, luma);
+			for (size_t y = 0; y < (height + 1) / 2; y++)
+				map_bytes(dstUV + y * dstStrideUV, 2 * ((width + 1) / 2), chroma);
 		}
 	} else if (pixelFormat == kCVPixelFormatType_420YpCbCr8Planar) {
 		for (int p = 0; p < 3; p++) {
