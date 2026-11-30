@@ -419,8 +419,11 @@ static DBusConnection *openConnection(void)
 
 	NSMutableArray *streams = [NSMutableArray array];
 	for (NSArray *entry in results[@"streams"]) {
-		if ([entry isKindOfClass: [NSArray class]] && entry.count == 2 && [entry[1] isKindOfClass: [NSDictionary class]])
+		if ([entry isKindOfClass: [NSArray class]] && entry.count == 2 && [entry[1] isKindOfClass: [NSDictionary class]]) {
+			NSLog(@"ScreenCaptureKit: the desktop shares node %@: %@", entry[0],
+			      [[entry[1] description] stringByReplacingOccurrencesOfString: @"\n" withString: @" "]);
 			[streams addObject: [[[SCKPortalStream alloc] initWithNode: [entry[0] unsignedIntValue] properties: entry[1]] autorelease]];
+		}
 	}
 	if (streams.count == 0) {
 		NSLog(@"ScreenCaptureKit: the screen cast portal started without a stream");
