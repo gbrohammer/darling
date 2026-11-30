@@ -4003,6 +4003,26 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, GLenum target, GLenum interna
         gpuBuffer = imported || shadow != 0;
     }
 
+    // DARLING_OPENGL_DEBUG: how each surface size and format is used, once (imported memory, a GPU buffer, a
+    // shadow copy on the GPU, or a CPU upload every time the surface changes).
+    if (getenv("DARLING_OPENGL_DEBUG")) {
+        static uint64_t logged[64];
+        static size_t loggedCount;
+        const char *how = imported ? (gpuBuffer ? "GPU buffer" : "imported (zero copy)")
+                        : shadow != 0 ? "shadow copy on the GPU" : "CPU upload";
+        uint64_t key = ((uint64_t) width << 40) ^ ((uint64_t) height << 20) ^ ((uint64_t) IOSurfaceGetPixelFormat(ioSurface) << 1) ^ (uint64_t) (imported | (shadow != 0) << 1);
+        int seen = 0;
+        for (size_t i = 0; i < loggedCount; i++)
+            seen |= logged[i] == key;
+        if (!seen && loggedCount < 64) {
+            logged[loggedCount++] = key;
+            uint32_t pixelFormat = IOSurfaceGetPixelFormat(ioSurface);
+            fprintf(stderr, "OpenGL: IOSurface %dx%d '%c%c%c%c' plane %u -> %s\n", (int) width, (int) height,
+                    (char) (pixelFormat >> 24), (char) (pixelFormat >> 16), (char) (pixelFormat >> 8), (char) pixelFormat,
+                    plane, how);
+        }
+    }
+
     if (!imported && shadow == 0) {
         // A failed import may have emptied the texture. A texture that used
         // other memory gets storage of its own, so that the upload does not
