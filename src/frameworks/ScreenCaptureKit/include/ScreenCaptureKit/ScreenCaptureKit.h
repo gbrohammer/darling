@@ -23,10 +23,11 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreMedia/CMTime.h>
+#import <CoreMedia/CMSampleBuffer.h>
 
-// Stub of ScreenCaptureKit. Darling has no screen capture service, so every
-// capture request completes with SCStreamErrorUserDeclined, the same result an
-// app gets on macOS when screen recording permission is denied.
+// ScreenCaptureKit on the desktop's screen cast portal (xdg-desktop-portal ScreenCast) and PipeWire: a
+// stream asks the user in the desktop's own dialog what to share, as Wayland requires, and SCContentSharingPicker
+// is that dialog. Values and behaviour follow macOS 27.2.1 (Darling's notes/macos-observations).
 
 extern NSString *const SCStreamErrorDomain;
 
@@ -34,8 +35,46 @@ typedef NS_ENUM(NSInteger, SCStreamError) {
 	SCStreamErrorUserDeclined = -3801,
 	SCStreamErrorFailedToStart = -3802,
 	SCStreamErrorMissingEntitlements = -3803,
+	SCStreamErrorFailedApplicationConnectionInvalid = -3804,
+	SCStreamErrorFailedApplicationConnectionInterrupted = -3805,
+	SCStreamErrorFailedNoMatchingApplicationContext = -3806,
+	SCStreamErrorAttemptToStartStreamState = -3807,
 	SCStreamErrorAttemptToStopStreamState = -3808,
+	SCStreamErrorAttemptToUpdateFilterState = -3809,
+	SCStreamErrorAttemptToConfigState = -3810,
+	SCStreamErrorInternalError = -3811,
+	SCStreamErrorInvalidParameter = -3812,
+	SCStreamErrorNoWindowList = -3813,
+	SCStreamErrorNoDisplayList = -3814,
+	SCStreamErrorNoCaptureSource = -3815,
+	SCStreamErrorRemovingStream = -3816,
+	SCStreamErrorUserStopped = -3817,
+	SCStreamErrorFailedToStartAudioCapture = -3818,
+	SCStreamErrorFailedToStopAudioCapture = -3819,
+	SCStreamErrorFailedToStartMicrophoneCapture = -3820,
+	SCStreamErrorSystemStoppedStream = -3821,
 };
+
+typedef NS_ENUM(NSInteger, SCFrameStatus) {
+	SCFrameStatusComplete,
+	SCFrameStatusIdle,
+	SCFrameStatusBlank,
+	SCFrameStatusSuspended,
+	SCFrameStatusStarted,
+	SCFrameStatusStopped,
+};
+
+// The keys of the attachments of a stream's sample buffers.
+typedef NSString *SCStreamFrameInfo NS_TYPED_ENUM;
+extern SCStreamFrameInfo const SCStreamFrameInfoStatus;
+extern SCStreamFrameInfo const SCStreamFrameInfoDisplayTime;
+extern SCStreamFrameInfo const SCStreamFrameInfoScaleFactor;
+extern SCStreamFrameInfo const SCStreamFrameInfoContentScale;
+extern SCStreamFrameInfo const SCStreamFrameInfoContentRect;
+extern SCStreamFrameInfo const SCStreamFrameInfoDirtyRects;
+extern SCStreamFrameInfo const SCStreamFrameInfoScreenRect;
+extern SCStreamFrameInfo const SCStreamFrameInfoBoundingRect;
+extern SCStreamFrameInfo const SCStreamFrameInfoPresenterOverlayContentRect;
 
 typedef NS_ENUM(NSInteger, SCStreamOutputType) {
 	SCStreamOutputTypeScreen,
@@ -80,6 +119,7 @@ typedef NS_ENUM(NSInteger, SCCaptureDynamicRange) {
 @property (readonly) NSInteger windowLayer;
 @property (readonly) SCRunningApplication *owningApplication;
 @property (readonly, getter=isOnScreen) BOOL onScreen;
+@property (readonly, getter=isActive) BOOL active;
 @end
 
 @interface SCDisplay : NSObject
@@ -147,9 +187,15 @@ typedef NS_ENUM(NSInteger, SCCaptureDynamicRange) {
 @protocol SCStreamDelegate <NSObject>
 @optional
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error;
+- (void)outputVideoEffectDidStartForStream:(SCStream *)stream;
+- (void)outputVideoEffectDidStopForStream:(SCStream *)stream;
+- (void)streamDidBecomeActive:(SCStream *)stream;
+- (void)streamDidBecomeInactive:(SCStream *)stream;
 @end
 
 @protocol SCStreamOutput <NSObject>
+@optional
+- (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer ofType:(SCStreamOutputType)type;
 @end
 
 @class SCRecordingOutput;
@@ -181,6 +227,44 @@ typedef NS_ENUM(NSInteger, SCCaptureDynamicRange) {
 - (void)updateContentFilter:(SCContentFilter *)contentFilter completionHandler:(void (^)(NSError *error))completionHandler;
 - (void)startCaptureWithCompletionHandler:(void (^)(NSError *error))completionHandler;
 - (void)stopCaptureWithCompletionHandler:(void (^)(NSError *error))completionHandler;
+@end
+
+typedef NS_OPTIONS(NSUInteger, SCContentSharingPickerMode) {
+	SCContentSharingPickerModeSingleWindow = 1 << 0,
+	SCContentSharingPickerModeMultipleWindows = 1 << 1,
+	SCContentSharingPickerModeSingleApplication = 1 << 2,
+	SCContentSharingPickerModeMultipleApplications = 1 << 3,
+	SCContentSharingPickerModeSingleDisplay = 1 << 4,
+};
+
+@interface SCContentSharingPickerConfiguration : NSObject <NSCopying>
+@property SCContentSharingPickerMode allowedPickerModes;
+@property (copy) NSArray<NSNumber *> *excludedWindowIDs;
+@property (copy) NSArray<NSString *> *excludedBundleIDs;
+@property BOOL allowsChangingSelectedContent;
+@end
+
+@class SCContentSharingPicker;
+
+@protocol SCContentSharingPickerObserver <NSObject>
+- (void)contentSharingPicker:(SCContentSharingPicker *)picker didCancelForStream:(SCStream *)stream;
+- (void)contentSharingPicker:(SCContentSharingPicker *)picker didUpdateWithFilter:(SCContentFilter *)filter forStream:(SCStream *)stream;
+- (void)contentSharingPickerStartDidFailWithError:(NSError *)error;
+@end
+
+// The desktop's screen cast dialog: present shows it, and the observers hear what the user picked.
+@interface SCContentSharingPicker : NSObject
+@property (class, readonly) SCContentSharingPicker *sharedPicker;
+@property (copy) SCContentSharingPickerConfiguration *defaultConfiguration;
+@property (retain) NSNumber *maximumStreamCount;
+@property (getter=isActive) BOOL active;
+- (void)addObserver:(id<SCContentSharingPickerObserver>)observer;
+- (void)removeObserver:(id<SCContentSharingPickerObserver>)observer;
+- (void)setConfiguration:(SCContentSharingPickerConfiguration *)pickerConfig forStream:(SCStream *)stream;
+- (void)present;
+- (void)presentPickerUsingContentStyle:(SCShareableContentStyle)contentStyle;
+- (void)presentPickerForStream:(SCStream *)stream;
+- (void)presentPickerForStream:(SCStream *)stream usingContentStyle:(SCShareableContentStyle)contentStyle;
 @end
 
 typedef NS_ENUM(NSInteger, SCScreenshotDisplayIntent) {
