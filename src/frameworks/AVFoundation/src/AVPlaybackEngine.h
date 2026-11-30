@@ -29,6 +29,7 @@
 // clock while it plays, and the video follows it.
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreMedia/CoreMedia.h>
 #include <CoreVideo/CoreVideo.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -49,6 +50,8 @@ typedef struct {
 	int type;
 	int width, height;
 	float frameRate;
+	int32_t timescale; // of the track's sample times
+	int64_t frameDuration; // video: one frame at the average frame rate, in the timescale; 0 if unknown
 	int64_t durationUs;
 	int sampleRate, channels; // audio
 	bool decodable; // video: VideoToolbox has a decoder for the codec; audio: AudioToolbox can convert it to PCM
@@ -63,6 +66,18 @@ void AVPEMediaClose(AVPEMedia *media);
 int64_t AVPEMediaDurationUs(const AVPEMedia *media);
 int AVPEMediaTrackCount(const AVPEMedia *media);
 const AVPETrackInfo *AVPEMediaTrack(const AVPEMedia *media, int index);
+
+// Reading the samples of one video track in decode order, without an engine (AVAssetReader).
+// The timescale of the track's sample times.
+int32_t AVPEMediaTrackTimescale(const AVPEMedia *media, int index);
+// The format description of the track's compressed samples, for VTDecompressionSessionCreate. NULL if
+// VideoToolbox has no decoder for it.
+CMVideoFormatDescriptionRef AVPEMediaCopyVideoFormatDescription(AVPEMedia *media, int index);
+// Moves the reading position to a keyframe at or before the time (in media time).
+bool AVPEMediaSeekTrack(AVPEMedia *media, int index, int64_t timeUs);
+// The next sample of the track, with the description from AVPEMediaCopyVideoFormatDescription: 1 and a
+// retained sample, 0 at the end of the media, -1 on a read error.
+int AVPEMediaCopyNextSample(AVPEMedia *media, int index, CMVideoFormatDescriptionRef description, CMSampleBufferRef *sampleOut);
 
 typedef struct AVPEEngine AVPEEngine;
 

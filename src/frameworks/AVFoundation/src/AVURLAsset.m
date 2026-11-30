@@ -60,6 +60,8 @@
                                                                 naturalSize:CGSizeMake(info->width, info->height)
                                                            nominalFrameRate:info->frameRate
                                                                   timeRange:CMTimeRangeMake(kCMTimeZero, CMTimeMake(info->durationUs, 1000000))];
+                [track _setNaturalTimeScale:info->timescale
+                           minFrameDuration:info->frameDuration > 0 ? CMTimeMake(info->frameDuration, info->timescale) : kCMTimeInvalid];
                 [tracks addObject:track];
                 [track release];
             }

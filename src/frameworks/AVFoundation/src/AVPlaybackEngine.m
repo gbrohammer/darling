@@ -267,11 +267,14 @@ AVPEMedia *AVPEMediaOpen(const char *path)
 		track->streamIndex = (int)i;
 		track->trackID = (int64_t)i + 1;
 		track->type = type;
+		track->timescale = (stream->time_base.num == 1 && stream->time_base.den > 0) ? stream->time_base.den : US_PER_SEC;
 		if (type == AVPETrackVideo) {
 			track->width = par->width;
 			track->height = par->height;
-			if (stream->avg_frame_rate.den > 0 && stream->avg_frame_rate.num > 0)
+			if (stream->avg_frame_rate.den > 0 && stream->avg_frame_rate.num > 0) {
 				track->frameRate = (float)av_q2d(stream->avg_frame_rate);
+				track->frameDuration = av_rescale_q(1, av_inv_q(stream->avg_frame_rate), (AVRational){ 1, track->timescale });
+			}
 			track->decodable = video_codec_type(par->codec_id) != 0 && par->width > 0 && par->height > 0;
 			if (media->videoIndex < 0 && track->decodable) {
 				media->videoIndex = (int)i;
@@ -320,6 +323,169 @@ int AVPEMediaTrackCount(const AVPEMedia *media) { return media->trackCount; }
 const AVPETrackInfo *AVPEMediaTrack(const AVPEMedia *media, int index)
 {
 	return (index >= 0 && index < media->trackCount) ? &media->tracks[index] : NULL;
+}
+
+#pragma mark - Video samples
+
+// The VideoToolbox format description of a video stream. NULL if VideoToolbox has no decoder for it.
+static CMVideoFormatDescriptionRef media_video_format_description(AVPEMedia *media, int streamIndex)
+{
+	const AVCodecParameters *par = media->format->streams[streamIndex]->codecpar;
+	CMVideoCodecType codec = video_codec_type(par->codec_id);
+	if (codec == 0)
+		return NULL;
+
+	// The decoder configuration goes in as a sample description atom, which is where
+	// VideoToolbox looks for it. H.264 and HEVC streams without an avcC/hvcC configuration
+	// (version byte 1) are in Annex B form, which needs none.
+	const char *atom = NULL;
+	switch (par->codec_id) {
+		case AV_CODEC_ID_H264:
+			atom = (par->extradata_size > 0 && par->extradata[0] == 1) ? "avcC" : NULL;
+			break;
+		case AV_CODEC_ID_HEVC:
+			atom = (par->extradata_size > 0 && par->extradata[0] == 1) ? "hvcC" : NULL;
+			break;
+		case AV_CODEC_ID_VP9: atom = "vpcC"; break;
+		case AV_CODEC_ID_AV1: atom = "av1C"; break;
+		case AV_CODEC_ID_MPEG4: atom = "esds"; break;
+		default: break;
+	}
+
+	CFMutableDictionaryRef extensions = NULL;
+	if (atom && par->extradata_size > 0) {
+		extensions = CFDictionaryCreateMutable(kCFAllocatorDefault, 1,
+			&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		CFMutableDictionaryRef atoms = CFDictionaryCreateMutable(kCFAllocatorDefault, 1,
+			&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		CFDataRef data = CFDataCreate(kCFAllocatorDefault, par->extradata, par->extradata_size);
+		CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, atom, kCFStringEncodingASCII);
+		CFDictionarySetValue(atoms, key, data);
+		CFDictionarySetValue(extensions, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms, atoms);
+		CFRelease(key);
+		CFRelease(data);
+		CFRelease(atoms);
+	}
+
+	CMVideoFormatDescriptionRef description = NULL;
+	OSStatus status = CMVideoFormatDescriptionCreate(kCFAllocatorDefault, codec, par->width, par->height,
+		extensions, &description);
+	if (extensions)
+		CFRelease(extensions);
+	return status == noErr ? description : NULL;
+}
+
+// A packet of a video stream as a CoreMedia sample, timed in media time (the container's start is zero)
+// with the given timescale.
+static CMSampleBufferRef media_video_sample(AVPEMedia *media, int streamIndex, CMVideoFormatDescriptionRef description,
+                                            const AVPacket *packet, int32_t timescale)
+{
+	if (!description || packet->size <= 0)
+		return NULL;
+	const AVStream *stream = media->format->streams[streamIndex];
+	const AVRational unit = { 1, timescale };
+	const int64_t start = av_rescale(media->startUs, timescale, US_PER_SEC);
+
+	int64_t pts = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
+	if (pts == AV_NOPTS_VALUE)
+		return NULL;
+	int64_t dts = packet->dts != AV_NOPTS_VALUE ? packet->dts : pts;
+
+	CMSampleTimingInfo timing;
+	timing.presentationTimeStamp = CMTimeMake(av_rescale_q(pts, stream->time_base, unit) - start, timescale);
+	timing.decodeTimeStamp = CMTimeMake(av_rescale_q(dts, stream->time_base, unit) - start, timescale);
+	timing.duration = packet->duration > 0 ? CMTimeMake(av_rescale_q(packet->duration, stream->time_base, unit), timescale)
+	                                       : kCMTimeInvalid;
+
+	void *copy = malloc((size_t)packet->size);
+	if (!copy)
+		return NULL;
+	memcpy(copy, packet->data, (size_t)packet->size);
+
+	CMBlockBufferRef block = NULL;
+	OSStatus status = CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, copy, (size_t)packet->size,
+		kCFAllocatorMalloc, NULL, 0, (size_t)packet->size, 0, &block);
+	if (status != noErr || !block) {
+		free(copy);
+		return NULL;
+	}
+
+	size_t size = (size_t)packet->size;
+	CMSampleBufferRef sample = NULL;
+	status = CMSampleBufferCreate(kCFAllocatorDefault, block, true, NULL, NULL, description,
+		1, 1, &timing, 1, &size, &sample);
+	CFRelease(block);
+	if (status == noErr && sample && (packet->flags & AV_PKT_FLAG_KEY) == 0) {
+		CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample, true);
+		if (attachments && CFArrayGetCount(attachments) > 0)
+			CFDictionarySetValue((CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0),
+				kCMSampleAttachmentKey_NotSync, kCFBooleanTrue);
+	}
+	return status == noErr ? sample : NULL;
+}
+
+#pragma mark - Track reading
+
+int32_t AVPEMediaTrackTimescale(const AVPEMedia *media, int index)
+{
+	const AVPETrackInfo *track = AVPEMediaTrack(media, index);
+	return track ? track->timescale : US_PER_SEC;
+}
+
+CMVideoFormatDescriptionRef AVPEMediaCopyVideoFormatDescription(AVPEMedia *media, int index)
+{
+	const AVPETrackInfo *track = AVPEMediaTrack(media, index);
+	if (!track || track->type != AVPETrackVideo || !track->decodable)
+		return NULL;
+	return media_video_format_description(media, track->streamIndex);
+}
+
+bool AVPEMediaSeekTrack(AVPEMedia *media, int index, int64_t timeUs)
+{
+	const AVPETrackInfo *track = AVPEMediaTrack(media, index);
+	if (!track)
+		return false;
+	const AVStream *stream = media->format->streams[track->streamIndex];
+	// As demux_seek: aim early, for demuxers that compare the target with decode timestamps.
+	int64_t aimUs = timeUs + media->startUs - SEEK_REORDER_MARGIN_US;
+	int64_t ts = av_rescale_q(aimUs < 0 ? 0 : aimUs, (AVRational){ 1, US_PER_SEC }, stream->time_base);
+	if (av_seek_frame(media->format, track->streamIndex, ts, AVSEEK_FLAG_BACKWARD) >= 0)
+		return true;
+	return av_seek_frame(media->format, track->streamIndex, stream->start_time == AV_NOPTS_VALUE ? 0 : stream->start_time,
+		AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_ANY) >= 0;
+}
+
+int AVPEMediaCopyNextSample(AVPEMedia *media, int index, CMVideoFormatDescriptionRef description, CMSampleBufferRef *sampleOut)
+{
+	*sampleOut = NULL;
+	const AVPETrackInfo *track = AVPEMediaTrack(media, index);
+	if (!track || track->type != AVPETrackVideo)
+		return -1;
+	AVPacket *packet = av_packet_alloc();
+	if (!packet)
+		return -1;
+	int result;
+	for (;;) {
+		int err = av_read_frame(media->format, packet);
+		if (err == AVERROR_EOF) {
+			result = 0;
+			break;
+		}
+		if (err < 0) {
+			result = -1;
+			break;
+		}
+		if (packet->stream_index == track->streamIndex && packet->size > 0) {
+			*sampleOut = media_video_sample(media, track->streamIndex, description, packet,
+				AVPEMediaTrackTimescale(media, index));
+			av_packet_unref(packet);
+			result = *sampleOut ? 1 : -1;
+			break;
+		}
+		av_packet_unref(packet);
+	}
+	av_packet_free(&packet);
+	return result;
 }
 
 #pragma mark - Engine
@@ -695,88 +861,18 @@ static bool create_format_description(AVPEEngine *engine)
 	AVPEMedia *media = engine->media;
 	if (media->videoIndex < 0)
 		return false;
-	const AVCodecParameters *par = media->format->streams[media->videoIndex]->codecpar;
-	CMVideoCodecType codec = video_codec_type(par->codec_id);
-
-	// The decoder configuration goes in as a sample description atom, which is where
-	// VideoToolbox looks for it. H.264 and HEVC streams without an avcC/hvcC configuration
-	// (version byte 1) are in Annex B form, which needs none.
-	const char *atom = NULL;
-	switch (par->codec_id) {
-		case AV_CODEC_ID_H264:
-			atom = (par->extradata_size > 0 && par->extradata[0] == 1) ? "avcC" : NULL;
-			break;
-		case AV_CODEC_ID_HEVC:
-			atom = (par->extradata_size > 0 && par->extradata[0] == 1) ? "hvcC" : NULL;
-			break;
-		case AV_CODEC_ID_VP9: atom = "vpcC"; break;
-		case AV_CODEC_ID_AV1: atom = "av1C"; break;
-		case AV_CODEC_ID_MPEG4: atom = "esds"; break;
-		default: break;
-	}
-
-	CFMutableDictionaryRef extensions = NULL;
-	if (atom && par->extradata_size > 0) {
-		extensions = CFDictionaryCreateMutable(kCFAllocatorDefault, 1,
-			&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-		CFMutableDictionaryRef atoms = CFDictionaryCreateMutable(kCFAllocatorDefault, 1,
-			&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-		CFDataRef data = CFDataCreate(kCFAllocatorDefault, par->extradata, par->extradata_size);
-		CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, atom, kCFStringEncodingASCII);
-		CFDictionarySetValue(atoms, key, data);
-		CFDictionarySetValue(extensions, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms, atoms);
-		CFRelease(key);
-		CFRelease(data);
-		CFRelease(atoms);
-	}
-
-	OSStatus status = CMVideoFormatDescriptionCreate(kCFAllocatorDefault, codec, par->width, par->height,
-		extensions, &engine->formatDescription);
-	if (extensions)
-		CFRelease(extensions);
-	return status == noErr && engine->formatDescription != NULL;
+	engine->formatDescription = media_video_format_description(media, media->videoIndex);
+	return engine->formatDescription != NULL;
 }
 
 static void decode_packet(AVPEEngine *engine, const AVPacket *packet)
 {
-	if (!engine->session || packet->size <= 0)
+	if (!engine->session)
 		return;
-	AVPEMedia *media = engine->media;
-	const AVStream *stream = media->format->streams[media->videoIndex];
-	const AVRational micro = { 1, US_PER_SEC };
-
-	int64_t pts = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
-	if (pts == AV_NOPTS_VALUE)
+	CMSampleBufferRef sample = media_video_sample(engine->media, engine->media->videoIndex,
+		engine->formatDescription, packet, US_PER_SEC);
+	if (!sample)
 		return;
-	int64_t dts = packet->dts != AV_NOPTS_VALUE ? packet->dts : pts;
-
-	CMSampleTimingInfo timing;
-	timing.presentationTimeStamp = CMTimeMake(av_rescale_q(pts, stream->time_base, micro) - media->startUs, US_PER_SEC);
-	timing.decodeTimeStamp = CMTimeMake(av_rescale_q(dts, stream->time_base, micro) - media->startUs, US_PER_SEC);
-	timing.duration = packet->duration > 0 ? CMTimeMake(av_rescale_q(packet->duration, stream->time_base, micro), US_PER_SEC)
-	                                       : kCMTimeInvalid;
-
-	void *copy = malloc((size_t)packet->size);
-	if (!copy)
-		return;
-	memcpy(copy, packet->data, (size_t)packet->size);
-
-	CMBlockBufferRef block = NULL;
-	OSStatus status = CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, copy, (size_t)packet->size,
-		kCFAllocatorMalloc, NULL, 0, (size_t)packet->size, 0, &block);
-	if (status != noErr || !block) {
-		free(copy);
-		return;
-	}
-
-	size_t size = (size_t)packet->size;
-	CMSampleBufferRef sample = NULL;
-	status = CMSampleBufferCreate(kCFAllocatorDefault, block, true, NULL, NULL, engine->formatDescription,
-		1, 1, &timing, 1, &size, &sample);
-	CFRelease(block);
-	if (status != noErr || !sample)
-		return;
-
 	// Synchronous: the frames this packet completes come out through decoded_frame before it returns.
 	VTDecompressionSessionDecodeFrame(engine->session, sample, 0, NULL, NULL);
 	CFRelease(sample);

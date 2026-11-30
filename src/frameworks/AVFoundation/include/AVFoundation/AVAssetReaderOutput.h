@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2017 Lubos Dolezel
+ Copyright (C) 2026 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -17,8 +18,23 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#import <Foundation/Foundation.h>
+#import <CoreMedia/CMSampleBuffer.h>
+#import <AVFoundation/AVMediaFormat.h>
 
-@interface AVAssetReaderOutput : NSObject
+@class AVAssetReaderOutputInternal;
+
+@interface AVAssetReaderOutput : NSObject {
+@private
+    AVAssetReaderOutputInternal *_outputPriv;
+}
+
+@property (nonatomic, readonly) AVMediaType mediaType;
+@property (nonatomic) BOOL alwaysCopiesSampleData;
+@property (nonatomic) BOOL supportsRandomAccess;
+
+- (CMSampleBufferRef)copyNextSampleBuffer CF_RETURNS_RETAINED;
+- (void)resetForReadingTimeRanges:(NSArray<NSValue *> *)timeRanges;
+- (void)markConfigurationAsFinal;
 
 @end

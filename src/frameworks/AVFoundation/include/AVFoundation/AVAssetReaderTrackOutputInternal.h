@@ -17,8 +17,18 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#import <Foundation/Foundation.h>
 
-@interface AVAssetReaderTrackOutputInternal : NSObject
+@class AVAssetTrack;
+
+// Private state of the public class of the same name without "Internal".
+@interface AVAssetReaderTrackOutputInternal : NSObject {
+@public
+    AVAssetTrack *track;
+    NSDictionary *outputSettings;
+    NSString *audioTimePitchAlgorithm;
+    // What startReading set up (see AVAssetReaderTrackOutput.m); NULL before.
+    void *reading;
+}
 
 @end

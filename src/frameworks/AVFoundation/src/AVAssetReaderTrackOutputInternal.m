@@ -22,6 +22,14 @@
 
 @implementation AVAssetReaderTrackOutputInternal
 
+- (void)dealloc
+{
+    [track release];
+    [outputSettings release];
+    [audioTimePitchAlgorithm release];
+    [super dealloc];
+}
+
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [super methodSignatureForSelector: aSelector] ?: DarlingStubMethodSignature(aSelector);
 }

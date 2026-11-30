@@ -17,8 +17,20 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#import <Foundation/Foundation.h>
+#import <CoreMedia/CMTimeRange.h>
+#import <AVFoundation/AVAssetReader.h>
 
-@interface AVAssetReaderInternal : NSObject
+@class AVAsset;
+
+// Private state of the public class of the same name without "Internal".
+@interface AVAssetReaderInternal : NSObject {
+@public
+    AVAsset *asset;
+    AVAssetReaderStatus status;
+    NSError *error;
+    CMTimeRange timeRange;
+    NSMutableArray *outputs;
+}
 
 @end

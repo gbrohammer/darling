@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2017 Lubos Dolezel
+ Copyright (C) 2026 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -17,8 +18,39 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#import <Foundation/Foundation.h>
+#import <CoreMedia/CMTime.h>
+#import <CoreMedia/CMTimeRange.h>
 
-@interface AVAssetReader : NSObject
+@class AVAsset;
+@class AVAssetReaderOutput;
+@class AVAssetReaderInternal;
+
+typedef NS_ENUM(NSInteger, AVAssetReaderStatus) {
+    AVAssetReaderStatusUnknown = 0,
+    AVAssetReaderStatusReading,
+    AVAssetReaderStatusCompleted,
+    AVAssetReaderStatusFailed,
+    AVAssetReaderStatusCancelled,
+};
+
+@interface AVAssetReader : NSObject {
+@private
+    AVAssetReaderInternal *_priv;
+}
+
++ (instancetype)assetReaderWithAsset:(AVAsset *)asset error:(NSError **)outError;
+- (instancetype)initWithAsset:(AVAsset *)asset error:(NSError **)outError;
+
+@property (nonatomic, retain, readonly) AVAsset *asset;
+@property (readonly) AVAssetReaderStatus status;
+@property (readonly) NSError *error;
+@property (nonatomic) CMTimeRange timeRange;
+@property (nonatomic, readonly) NSArray<AVAssetReaderOutput *> *outputs;
+
+- (BOOL)canAddOutput:(AVAssetReaderOutput *)output;
+- (void)addOutput:(AVAssetReaderOutput *)output;
+- (BOOL)startReading;
+- (void)cancelReading;
 
 @end

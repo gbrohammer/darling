@@ -55,6 +55,7 @@ CGImageRef AVPlaybackCreateImageFromPixelBuffer(CVPixelBufferRef pixelBuffer);
                    naturalSize:(CGSize)naturalSize
               nominalFrameRate:(float)nominalFrameRate
                      timeRange:(CMTimeRange)timeRange;
+- (void)_setNaturalTimeScale:(CMTimeScale)timeScale minFrameDuration:(CMTime)minFrameDuration;
 @end
 
 @interface AVPlayerItem (AVPlaybackPrivate)

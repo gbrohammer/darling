@@ -40,6 +40,8 @@
 @property (nonatomic, readonly) CGSize naturalSize;
 @property (nonatomic, readonly) float nominalFrameRate;
 @property (nonatomic, readonly) CMTimeRange timeRange;
+@property (nonatomic, readonly) CMTime minFrameDuration;
+@property (nonatomic, readonly) CMTimeScale naturalTimeScale;
 @property (nonatomic, readonly, getter=isEnabled) BOOL enabled;
 @property (nonatomic, readonly, getter=isPlayable) BOOL playable;
 

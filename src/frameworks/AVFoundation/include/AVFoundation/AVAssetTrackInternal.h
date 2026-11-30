@@ -34,6 +34,8 @@
     CGSize naturalSize;
     float nominalFrameRate;
     CMTimeRange timeRange;
+    CMTime minFrameDuration;
+    CMTimeScale naturalTimeScale;
 }
 
 @end

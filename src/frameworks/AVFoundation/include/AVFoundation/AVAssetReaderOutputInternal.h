@@ -17,8 +17,19 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#import <Foundation/Foundation.h>
 
-@interface AVAssetReaderOutputInternal : NSObject
+@class AVAssetReader;
+
+// Private state of the public class of the same name without "Internal".
+@interface AVAssetReaderOutputInternal : NSObject {
+@public
+    // The reader the output was added to; it keeps the output.
+    __unsafe_unretained AVAssetReader *reader;
+    BOOL alwaysCopiesSampleData;
+    BOOL supportsRandomAccess;
+    // Read to its end (the reader is complete when all its outputs are).
+    BOOL finished;
+}
 
 @end

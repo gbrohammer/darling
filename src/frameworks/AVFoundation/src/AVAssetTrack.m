@@ -38,6 +38,7 @@
         _assetTrack->naturalSize = naturalSize;
         _assetTrack->nominalFrameRate = nominalFrameRate;
         _assetTrack->timeRange = timeRange;
+        _assetTrack->minFrameDuration = kCMTimeInvalid;
     }
     return self;
 }
@@ -54,7 +55,15 @@
 - (CGSize)naturalSize { return _assetTrack->naturalSize; }
 - (float)nominalFrameRate { return _assetTrack->nominalFrameRate; }
 - (CMTimeRange)timeRange { return _assetTrack->timeRange; }
+- (CMTime)minFrameDuration { return _assetTrack->minFrameDuration; }
+- (CMTimeScale)naturalTimeScale { return _assetTrack->naturalTimeScale; }
 - (BOOL)isEnabled { return YES; }
+
+- (void)_setNaturalTimeScale:(CMTimeScale)timeScale minFrameDuration:(CMTime)minFrameDuration
+{
+    _assetTrack->naturalTimeScale = timeScale;
+    _assetTrack->minFrameDuration = minFrameDuration;
+}
 - (BOOL)isPlayable { return YES; }
 
 - (AVKeyValueStatus)statusOfValueForKey:(NSString *)key error:(NSError **)outError
