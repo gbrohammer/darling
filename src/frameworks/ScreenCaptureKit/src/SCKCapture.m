@@ -22,6 +22,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <mach/mach_time.h>
 #include <unistd.h>
 #include <libswscale/swscale.h>
 #include <libavutil/pixfmt.h>
@@ -197,6 +198,9 @@ static void clearPixelBuffer(CVPixelBufferRef buffer, OSType format)
 	int _poolWidth, _poolHeight;
 	SCKFrameHandler _handler;
 	BOOL _streamed;                // reached streaming or paused (capture thread)
+	// DARLING_SCREENCAPTUREKIT_DEBUG=1: counts and conversion time, logged every 5 s (capture thread)
+	BOOL _debug;
+	uint64_t _statsStart, _received, _converted, _convertTicks;
 	BOOL _stopReported;
 }
 @synthesize stopHandler = _stopHandler;
@@ -211,6 +215,8 @@ static void clearPixelBuffer(CVPixelBufferRef buffer, OSType format)
 	_condition = [NSCondition new];
 	pthread_mutex_init(&_settingsLock, NULL);
 	_pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+	const char *debug = getenv("DARLING_SCREENCAPTUREKIT_DEBUG");
+	_debug = debug != NULL && *debug != '0';
 	return self;
 }
 
@@ -374,6 +380,30 @@ static void streamParamChanged(void *data, uint32_t id, const struct spa_pod *pa
 	CVPixelBufferRelease(buffer);
 }
 
+- (void) logStats
+{
+	uint64_t now = mach_absolute_time();
+	if (_statsStart == 0) {
+		_statsStart = now;
+		return;
+	}
+	mach_timebase_info_data_t timebase;
+	mach_timebase_info(&timebase);
+	double seconds = (double) (now - _statsStart) * timebase.numer / timebase.denom / 1e9;
+	if (seconds < 5)
+		return;
+	double convertMs = _converted ? (double) _convertTicks * timebase.numer / timebase.denom / 1e6 / _converted : 0;
+	pthread_mutex_lock(&_settingsLock);
+	size_t width = _width, height = _height;
+	OSType format = _pixelFormat;
+	pthread_mutex_unlock(&_settingsLock);
+	NSLog(@"ScreenCaptureKit: %.1f buffers/s from the desktop, %.1f frames/s converted (%.1f ms each), %dx%d -> %zux%zu '%c%c%c%c'",
+	      _received / seconds, _converted / seconds, convertMs, _sourceWidth, _sourceHeight, width, height,
+	      (char) (format >> 24), (char) (format >> 16), (char) (format >> 8), (char) format);
+	_statsStart = now;
+	_received = _converted = _convertTicks = 0;
+}
+
 static void streamProcess(void *data)
 {
 	SCKCapture *self = (SCKCapture *) data;
@@ -387,6 +417,9 @@ static void streamProcess(void *data)
 	}
 	if (buffer == NULL)
 		return;
+	self->_received++;
+	if (self->_debug)
+		[self logStats];
 	struct spa_data *d = &buffer->buffer->datas[0];
 	// A buffer without picture data (a cursor move sent as metadata, or a corrupted frame) has nothing to show.
 	struct spa_meta_header *header = spa_buffer_find_meta_data(buffer->buffer, SPA_META_Header, sizeof(*header));
@@ -394,9 +427,12 @@ static void streamProcess(void *data)
 	if (!corrupted && d->data != NULL && d->chunk != NULL && d->chunk->size > 0) {
 		uint32_t offset = MIN(d->chunk->offset, d->maxsize);
 		uint32_t size = MIN(d->chunk->size, d->maxsize - offset);
+		uint64_t start = mach_absolute_time();
 		@autoreleasepool {
 			[self convertData: (const uint8_t *) d->data + offset size: size stride: d->chunk->stride];
 		}
+		self->_converted++;
+		self->_convertTicks += mach_absolute_time() - start;
 	}
 	pw->stream_queue_buffer(self->_stream, buffer);
 }

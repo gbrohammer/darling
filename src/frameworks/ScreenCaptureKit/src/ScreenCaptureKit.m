@@ -470,8 +470,15 @@ static NSDictionary *rectDictionary(CGRect rect)
 	// frames
 	NSString *_streamID;
 	dispatch_source_t _idleTimer;
-	uint64_t _lastFrameTime;   // mach time of the last complete frame
+	uint64_t _lastFrameTime;   // mach time of the last frame from the desktop (0: none yet)
+	uint64_t _lastDelivered;   // mach time of the last buffer handed to the outputs
 	NSDictionary *_lastPlacement; // the attachments that say where the content is, for idle frames
+	CVPixelBufferRef _pending;    // the newest frame not handed out yet
+	NSDictionary *_pendingPlacement;
+	double _timerSeconds;         // the delivery clock's period
+	// DARLING_SCREENCAPTUREKIT_DEBUG: buffers the outputs took, dropped for a full queue, and still waiting
+	volatile int64_t _statDelivered, _statDropped;
+	uint64_t _statStart;
 }
 
 - (instancetype) initWithFilter: (SCContentFilter *) contentFilter configuration: (SCStreamConfiguration *) streamConfig
@@ -510,6 +517,9 @@ static NSDictionary *rectDictionary(CGRect rect)
 	dispatch_release(_control);
 	[_streamID release];
 	[_lastPlacement release];
+	[_pendingPlacement release];
+	if (_pending)
+		CVPixelBufferRelease(_pending);
 	[super dealloc];
 }
 
@@ -604,6 +614,7 @@ static CMSampleBufferRef newSampleBuffer(CVPixelBufferRef image, NSDictionary *i
 			continue;
 		if (__sync_add_and_fetch(&entry->pending, 1) > depth) {
 			__sync_sub_and_fetch(&entry->pending, 1);
+			__sync_add_and_fetch(&_statDropped, 1);
 			continue;
 		}
 		CFRetain(buffer);
@@ -612,6 +623,7 @@ static CMSampleBufferRef newSampleBuffer(CVPixelBufferRef image, NSDictionary *i
 		dispatch_async(entry->queue, ^{
 			[entry->output stream: self didOutputSampleBuffer: buffer ofType: SCStreamOutputTypeScreen];
 			__sync_sub_and_fetch(&entry->pending, 1);
+			__sync_add_and_fetch(&self->_statDelivered, 1);
 			CFRelease(buffer);
 			[entry release];
 			[self release];
@@ -660,45 +672,118 @@ static CMSampleBufferRef newSampleBuffer(CVPixelBufferRef image, NSDictionary *i
 	return placement;
 }
 
-- (void) frame: (CVPixelBufferRef) image placed: (CGRect) placed scale: (CGFloat) scale sourceWidth: (int) sourceWidth
-  sourceHeight: (int) sourceHeight
+static double machSeconds(uint64_t ticks)
 {
-	NSDictionary *placement = [self placementForContent: placed scale: scale sourceWidth: sourceWidth sourceHeight: sourceHeight];
+	static mach_timebase_info_data_t timebase;
+	if (timebase.denom == 0)
+		mach_timebase_info(&timebase);
+	return (double) ticks * timebase.numer / timebase.denom / 1e9;
+}
+
+- (double) intervalSeconds
+{
+	CMTime interval;
 	@synchronized (self) {
-		[_lastPlacement release];
-		_lastPlacement = [placement retain];
-		_lastFrameTime = mach_absolute_time();
+		interval = _interval;
 	}
-	CMSampleBufferRef buffer = newSampleBuffer(image, [self infoWithStatus: SCFrameStatusComplete placement: placement]);
+	return CMTIME_IS_VALID(interval) && CMTimeGetSeconds(interval) > 0 ? CMTimeGetSeconds(interval) : 1.0 / 60;
+}
+
+- (void) handOut: (CVPixelBufferRef) image placement: (NSDictionary *) placement status: (SCFrameStatus) status
+{
+	CMSampleBufferRef buffer = newSampleBuffer(image, [self infoWithStatus: status placement: placement]);
 	if (buffer != NULL) {
 		[self deliver: buffer];
 		CFRelease(buffer);
 	}
 }
 
-// A display stream has a sample buffer every frame interval, without an image when nothing changed (status
-// Idle), as on macOS; the compositor only sends frames that changed.
-- (void) idleTick
+// A frame from the desktop. The outputs get at most one buffer per minimumFrameInterval, as on macOS (asked for
+// 1/30 s, a stream there delivers one every 1/30 s): a frame that comes sooner waits as the pending one, replaced by
+// any newer frame, and goes out at the next tick of the delivery clock. Handing out every frame the compositor
+// sends (20 a second while something moves) to an application that asked for 3 made Microsoft Teams' shared
+// screen fall further and further behind.
+- (void) frame: (CVPixelBufferRef) image placed: (CGRect) placed scale: (CGFloat) scale sourceWidth: (int) sourceWidth
+  sourceHeight: (int) sourceHeight
 {
-	NSDictionary *placement;
-	uint64_t last;
-	CMTime interval;
+	NSDictionary *placement = [self placementForContent: placed scale: scale sourceWidth: sourceWidth sourceHeight: sourceHeight];
+	uint64_t now = mach_absolute_time();
+	double interval = [self intervalSeconds];
+	BOOL now_ok;
 	@synchronized (self) {
-		placement = [[_lastPlacement retain] autorelease];
-		last = _lastFrameTime;
-		interval = _interval;
+		[_lastPlacement release];
+		_lastPlacement = [placement retain];
+		_lastFrameTime = now;
+		// the first frame, or one after a whole interval without a buffer, goes out at once
+		now_ok = _lastDelivered == 0 || machSeconds(now - _lastDelivered) >= interval * 0.95;
+		if (now_ok) {
+			_lastDelivered = now;
+			if (_pending) {
+				CVPixelBufferRelease(_pending);
+				_pending = NULL;
+			}
+		} else {
+			if (_pending)
+				CVPixelBufferRelease(_pending);
+			_pending = CVPixelBufferRetain(image);
+			[_pendingPlacement release];
+			_pendingPlacement = [placement retain];
+		}
 	}
-	if (last == 0)
-		return; // no frame yet
-	mach_timebase_info_data_t timebase;
-	mach_timebase_info(&timebase);
-	double since = (double) (mach_absolute_time() - last) * timebase.numer / timebase.denom / 1e9;
-	if (since < CMTimeGetSeconds(interval) * 0.9)
-		return;
-	CMSampleBufferRef buffer = newSampleBuffer(NULL, [self infoWithStatus: SCFrameStatusIdle placement: placement]);
-	if (buffer != NULL) {
-		[self deliver: buffer];
-		CFRelease(buffer);
+	if (now_ok)
+		[self handOut: image placement: placement status: SCFrameStatusComplete];
+}
+
+// The delivery clock, every minimumFrameInterval: the pending frame if there is one; otherwise, for a display
+// stream, a buffer without an image (status Idle), as macOS sends when nothing changed.
+- (void) tick
+{
+	CVPixelBufferRef image = NULL;
+	NSDictionary *placement = nil;
+	BOOL idle = NO;
+	uint64_t now = mach_absolute_time();
+	double interval = [self intervalSeconds];
+	@synchronized (self) {
+		if (_pending) {
+			image = _pending;
+			_pending = NULL;
+			placement = [_pendingPlacement autorelease];
+			_pendingPlacement = nil;
+			_lastDelivered = now;
+		} else if (_filter.style == SCShareableContentStyleDisplay && _lastFrameTime != 0 &&
+		           machSeconds(now - _lastDelivered) >= interval * 0.9) {
+			idle = YES;
+			placement = [[_lastPlacement retain] autorelease];
+			_lastDelivered = now;
+		}
+	}
+	if (image) {
+		[self handOut: image placement: placement status: SCFrameStatusComplete];
+		CVPixelBufferRelease(image);
+	} else if (idle) {
+		[self handOut: NULL placement: placement status: SCFrameStatusIdle];
+	}
+	if (getenv("DARLING_SCREENCAPTUREKIT_DEBUG")) {
+		if (_statStart == 0)
+			_statStart = now;
+		else if (machSeconds(now - _statStart) >= 5) {
+			double seconds = machSeconds(now - _statStart);
+			int pending = 0;
+			@synchronized (self) {
+				for (SCKOutput *entry in _outputs)
+					pending += entry->pending;
+			}
+			NSLog(@"ScreenCaptureKit: outputs took %.1f buffers/s, %.1f/s dropped (queue full), %d waiting",
+			      _statDelivered / seconds, _statDropped / seconds, pending);
+			_statDelivered = _statDropped = 0;
+			_statStart = now;
+		}
+	}
+	// follow a changed minimumFrameInterval
+	if (fabs(interval - _timerSeconds) > 1e-6 && _idleTimer != NULL) {
+		_timerSeconds = interval;
+		dispatch_source_set_timer(_idleTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (interval * NSEC_PER_SEC)),
+		                          (uint64_t) (interval * NSEC_PER_SEC), (uint64_t) (interval * NSEC_PER_SEC / 10));
 	}
 }
 
@@ -722,6 +807,13 @@ static CMSampleBufferRef newSampleBuffer(CVPixelBufferRef image, NSDictionary *i
 		portalStream = session.streams.firstObject;
 	}
 	_session = [session retain];
+	if (getenv("DARLING_SCREENCAPTUREKIT_DEBUG")) {
+		@synchronized (self) {
+			NSLog(@"ScreenCaptureKit: stream asks for %zux%zu '%c%c%c%c' every %.4f s, queue depth %ld, cursor %d, scales to fit %d",
+			      _width, _height, (char) (_pixelFormat >> 24), (char) (_pixelFormat >> 16), (char) (_pixelFormat >> 8),
+			      (char) _pixelFormat, CMTimeGetSeconds(_interval), (long) _queueDepth, _showsCursor, _scalesToFit);
+		}
+	}
 
 	SCKCapture *capture = [[SCKCapture alloc] initWithSession: session stream: portalStream
 	                                                   window: _filter.style == SCShareableContentStyleWindow];
@@ -758,21 +850,17 @@ static CMSampleBufferRef newSampleBuffer(CVPixelBufferRef image, NSDictionary *i
 	_capture = capture;
 	_running = YES;
 
-	if (_filter.style == SCShareableContentStyleDisplay) {
-		CMTime interval;
-		@synchronized (self) {
-			interval = _interval;
-		}
-		double seconds = CMTIME_IS_VALID(interval) && CMTimeGetSeconds(interval) > 0 ? CMTimeGetSeconds(interval) : 1.0 / 60;
-		_idleTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-		                                    dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
-		dispatch_source_set_timer(_idleTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (seconds * NSEC_PER_SEC)),
-		                          (uint64_t) (seconds * NSEC_PER_SEC), (uint64_t) (seconds * NSEC_PER_SEC / 10));
-		dispatch_source_set_event_handler(_idleTimer, ^{
-			[stream idleTick];
-		});
-		dispatch_resume(_idleTimer);
-	}
+	// the delivery clock (see -frame:...): for every stream, so that a window stream is paced too
+	double seconds = [self intervalSeconds];
+	_timerSeconds = seconds;
+	_idleTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+	                                    dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+	dispatch_source_set_timer(_idleTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (seconds * NSEC_PER_SEC)),
+	                          (uint64_t) (seconds * NSEC_PER_SEC), (uint64_t) (seconds * NSEC_PER_SEC / 10));
+	dispatch_source_set_event_handler(_idleTimer, ^{
+		[stream tick];
+	});
+	dispatch_resume(_idleTimer);
 	return nil;
 }
 
@@ -792,6 +880,13 @@ static CMSampleBufferRef newSampleBuffer(CVPixelBufferRef image, NSDictionary *i
 	_running = NO;
 	@synchronized (self) {
 		_lastFrameTime = 0;
+		_lastDelivered = 0;
+		if (_pending) {
+			CVPixelBufferRelease(_pending);
+			_pending = NULL;
+		}
+		[_pendingPlacement release];
+		_pendingPlacement = nil;
 	}
 }
 
@@ -828,6 +923,9 @@ static CMSampleBufferRef newSampleBuffer(CVPixelBufferRef image, NSDictionary *i
 - (void) updateConfiguration: (SCStreamConfiguration *) streamConfig completionHandler: (void (^)(NSError *)) completionHandler
 {
 	[self takeConfiguration: streamConfig];
+	if (getenv("DARLING_SCREENCAPTUREKIT_DEBUG"))
+		NSLog(@"ScreenCaptureKit: stream updated to %zux%zu every %.4f s", streamConfig.width, streamConfig.height,
+		      CMTimeGetSeconds(streamConfig.minimumFrameInterval));
 	completeErrorLater(completionHandler, nil);
 }
 

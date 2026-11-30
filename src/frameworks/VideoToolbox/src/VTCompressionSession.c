@@ -1250,6 +1250,29 @@ static OSStatus open_encoder(VTCS s)
 		av_opt_set(c->priv_data, "x265-params", "log-level=error", 0);
 	}
 
+	/* DARLING_VIDEOTOOLBOX_DEBUG=1: each encoder's configuration as it opens (what the application asked for, and the
+	 * encoder options that follow from it). */
+	{
+		const char *debug = getenv("DARLING_VIDEOTOOLBOX_DEBUG");
+		if (debug != NULL && *debug != '0') {
+			char preset[32] = "", tune[32] = "";
+			uint8_t *value = NULL;
+			if (c->priv_data != NULL && av_opt_get(c->priv_data, "preset", 0, &value) >= 0 && value != NULL) {
+				snprintf(preset, sizeof(preset), "%s", (char *) value);
+				av_free(value);
+				value = NULL;
+			}
+			if (c->priv_data != NULL && av_opt_get(c->priv_data, "tune", 0, &value) >= 0 && value != NULL) {
+				snprintf(tune, sizeof(tune), "%s", (char *) value);
+				av_free(value);
+			}
+			fprintf(stderr, "VideoToolbox: encoder %s %dx%d kind=%d profile=%s fps=%.1f bitrate=%.0f gop=%d realtime=%d "
+			        "reorder=%d lowLatency=%d bframes=%d preset=%s tune=%s threads=%d\n", s->codec->name, s->codedWidth,
+			        s->codedHeight, (int) s->kind, profile[0] ? profile : "-", fps, bitrate, c->gop_size, realtime, reorder,
+			        lowLatency, c->max_b_frames, preset[0] ? preset : "-", tune[0] ? tune : "-", c->thread_count);
+		}
+	}
+
 	int opened = avcodec_open2(c, s->codec, NULL);
 	if (opened < 0) {
 		fprintf(stderr, "VideoToolbox: %s does not open at %dx%d (%s)\n", s->codec->name, s->codedWidth, s->codedHeight, av_err2str(opened));
