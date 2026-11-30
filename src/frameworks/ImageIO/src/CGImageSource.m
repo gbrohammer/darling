@@ -159,6 +159,10 @@ void CGImageSourceUpdateData(CGImageSourceRef isrc, CFDataRef data, bool final) 
 }
 
 CGImageSourceRef CGImageSourceCreateWithData(CFDataRef data,CFDictionaryRef options) {
+	// no data, no source: macOS 27.2.1 returns NULL (and AppKit's nil-data paths, -[NSImage initWithData:nil]
+	// and +[NSBitmapImageRep canInitWithData:nil], answer nil and NO through it). The data provider trapped on it.
+	if (data == NULL)
+		return NULL;
 	return (CGImageSourceRef)allowedSource(newImageSourceWithData(data, options));
 }
 
