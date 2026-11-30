@@ -239,8 +239,13 @@ size_t IOSurfaceGetPropertyAlignment(CFStringRef property)
 		return 1;
 	if (CFEqual(property, kIOSurfaceAllocSize))
 		return 4096;
-	if (CFEqual(property, kIOSurfaceBytesPerRow) || CFEqual(property, kIOSurfacePlaneBytesPerRow)
-		|| CFEqual(property, kIOSurfacePlaneOffset) || CFEqual(property, kIOSurfacePlaneSize)
+	// Rows: 256 bytes, which GPU drivers want of a dma-buf they import as a texture (radeonsi refuses other
+	// pitches; the surface is then copied through the CPU at every change instead of being used in place).
+	// macOS's value depends on the hardware (128 on Apple silicon, macOS 27.2.1), so callers cannot count on
+	// tight rows.
+	if (CFEqual(property, kIOSurfaceBytesPerRow) || CFEqual(property, kIOSurfacePlaneBytesPerRow))
+		return 256;
+	if (CFEqual(property, kIOSurfacePlaneOffset) || CFEqual(property, kIOSurfacePlaneSize)
 		|| CFEqual(property, kIOSurfaceOffset))
 		return 64;
 	return 1;

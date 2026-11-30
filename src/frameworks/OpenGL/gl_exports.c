@@ -5269,11 +5269,12 @@ void glBitmap(GLsizei a0, GLsizei a1, GLfloat a2, GLfloat a3, GLfloat a4, GLfloa
     if (__builtin_expect(acquired == 2, 0))
         gl_release_transient();
 }
+extern void override_glReadPixels(GLint a0, GLint a1, GLsizei a2, GLsizei a3, GLenum a4, GLenum a5, GLvoid *a6);
 void glReadPixels(GLint a0, GLint a1, GLsizei a2, GLsizei a3, GLenum a4, GLenum a5, GLvoid *a6) {
     int acquired = 1;
     if (__builtin_expect(!GL_BOUND_HERE(), 0) && !(acquired = gl_acquire_binding()))
         return;
-    ((void (*)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, GLvoid *)) GL_REAL(257))(a0, a1, a2, a3, a4, a5, a6);
+    override_glReadPixels(a0, a1, a2, a3, a4, a5, a6);
     if (__builtin_expect(acquired == 2, 0))
         gl_release_transient();
 }
@@ -5526,11 +5527,12 @@ void glTexImage2D(GLenum a0, GLint a1, GLint a2, GLsizei a3, GLsizei a4, GLint a
     if (__builtin_expect(acquired == 2, 0))
         gl_release_transient();
 }
+extern void override_glGetTexImage(GLenum a0, GLint a1, GLenum a2, GLenum a3, GLvoid *a4);
 void glGetTexImage(GLenum a0, GLint a1, GLenum a2, GLenum a3, GLvoid *a4) {
     int acquired = 1;
     if (__builtin_expect(!GL_BOUND_HERE(), 0) && !(acquired = gl_acquire_binding()))
         return;
-    ((void (*)(GLenum, GLint, GLenum, GLenum, GLvoid *)) GL_REAL(289))(a0, a1, a2, a3, a4);
+    override_glGetTexImage(a0, a1, a2, a3, a4);
     if (__builtin_expect(acquired == 2, 0))
         gl_release_transient();
 }

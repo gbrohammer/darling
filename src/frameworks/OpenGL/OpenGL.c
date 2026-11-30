@@ -2426,7 +2426,9 @@ void glSwapAPPLE(void) {
     X(glBindFramebufferEXT) \
     X(glDeleteFramebuffers) \
     X(glDeleteFramebuffersEXT) \
-    X(glGetFramebufferAttachmentParameteriv)
+    X(glGetFramebufferAttachmentParameteriv) \
+    X(glGetTexImage) \
+    X(glReadPixels)
 
 #define CGL_HOST_GL_DECLARE(name) static __typeof__(name) *p_host_##name;
 CGL_HOST_GL_FUNCTIONS(CGL_HOST_GL_DECLARE)
@@ -2478,6 +2480,11 @@ CGL_HOST_GL_CALL_VOID(glDeleteFramebuffersEXT, (GLsizei n, const GLuint *framebu
 CGL_HOST_GL_CALL_VOID(glGetFramebufferAttachmentParameteriv,
                       (GLenum target, GLenum attachment, GLenum pname, GLint *params),
                       (target, attachment, pname, params))
+CGL_HOST_GL_CALL_VOID(glGetTexImage, (GLenum target, GLint level, GLenum format, GLenum type, GLvoid *pixels),
+                      (target, level, format, type, pixels))
+CGL_HOST_GL_CALL_VOID(glReadPixels, (GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type,
+                                     GLvoid *pixels),
+                      (x, y, width, height, format, type, pixels))
 #undef CGL_HOST_GL_CALL
 #undef CGL_HOST_GL_CALL_VOID
 
@@ -3863,7 +3870,9 @@ static GLuint copySurfacePlaneToRectangle(CGLContextObj context, GLenum target, 
         host_glTexImage2D(target, 0, (GLint) internal_format, width, height, 0, format, type, NULL);
         setPixelStore(0, &saved);
     }
-    gpuCopy(context, shadow, GL_TEXTURE_2D, (GLuint) texture, target, width, height, buffer != NULL);
+    // By components (a blit): the shadow's internal format is the EGL image's, which a copy by bits refuses
+    // where it orders the components differently from the texture's (an 'ARGB' surface, DRM BGRA8888).
+    gpuCopy(context, shadow, GL_TEXTURE_2D, (GLuint) texture, target, width, height, 1);
     *shadowFormat = fourcc;
     return shadow;
 }
@@ -3913,7 +3922,7 @@ static void refreshRectangleTextures(CGLContextObj context) {
         if (binding.shadow != 0 && enterContext(context, &scope, 0) == kCGLNoError) {
             if (glIsTexture(binding.texture) && rectangleMatchesShadow(&binding))
                 gpuCopy(context, binding.shadow, GL_TEXTURE_2D, binding.texture, binding.target,
-                    binding.width, binding.height, binding.gpuBuffer);
+                    binding.width, binding.height, 1);
             leaveContext(context, &scope);
         }
     }
@@ -4261,7 +4270,7 @@ static CGLError copyBindingToSurface(CGLContextObj context, const struct surface
         if (!glIsTexture(binding->texture) || !rectangleMatchesShadow(binding))
             return kCGLBadValue;
         gpuCopy(context, binding->texture, binding->target, binding->shadow, GL_TEXTURE_2D,
-                          binding->width, binding->height, binding->gpuBuffer);
+                          binding->width, binding->height, 1);
         host_glFinish();
         if (binding->gpuBuffer) {
             // The shadow is the GPU buffer, which IOSurface copies into the
@@ -4714,6 +4723,109 @@ void override_glDeleteTextures(GLsizei n, const GLuint *textures) {
         }
     }
     host_glDeleteTextures(n, textures);
+}
+
+// Reading a texture that uses a DMA-BUF back to the CPU.
+//
+// A texture imported from a DMA-BUF (a surface's memory, or its GPU buffer)
+// is one the driver must not map for the CPU: amdgpu cannot map a buffer
+// another driver exported (udmabuf, for a surface's memory), and radeonsi
+// reads a linear texture back by mapping it, so glGetTexImage and
+// glReadPixels of such a texture die with SIGBUS. The texture is copied on
+// the GPU into one of the driver's own, which is read instead. Rendering
+// into it, CPU writes (glTexSubImage2D) and GPU copies are unaffected.
+// Tests: tests/src/cgl_iosurface_writeback.c, iosurface_dmabuf.c.
+
+// Whether texture (of the current context) uses a DMA-BUF; its binding then.
+static int usesDMABuf(CGLContextObj context, GLuint texture, struct surface_binding *binding) {
+    return texture != 0 && findSurfaceBinding(context, texture, binding) && binding->target == GL_TEXTURE_2D
+        && (binding->imported || binding->gpuBuffer);
+}
+
+// A texture of the driver's own holding a copy of level 0 of the binding's
+// texture, bound to GL_TEXTURE_2D in place of what was bound there; 0 if the
+// context cannot copy on the GPU (nothing is changed then).
+static GLuint driverCopy(CGLContextObj context, const struct surface_binding *binding, GLint *previous) {
+    GLint width = binding->width, height = binding->height;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, previous);
+    GLuint copy = 0;
+    glGenTextures(1, &copy);
+    glBindTexture(GL_TEXTURE_2D, copy);
+    struct pixel_store saved, none = { 0, 0, 0, 0, 1 };
+    savePixelStore(0, &saved);
+    setPixelStore(0, &none);
+    host_glTexImage2D(GL_TEXTURE_2D, 0, (GLint) binding->internalFormat, width, height, 0, binding->format,
+                      binding->type, NULL);
+    setPixelStore(0, &saved);
+    // By blit: the imported texture's internal format is the EGL image's, which a copy by bits
+    // (glCopyImageSubData) refuses as incompatible with the copy's.
+    if (!gpuCopy(context, binding->texture, GL_TEXTURE_2D, copy, GL_TEXTURE_2D, width, height, 1)) {
+        glBindTexture(GL_TEXTURE_2D, (GLuint) *previous);
+        host_glDeleteTextures(1, &copy);
+        return 0;
+    }
+    return copy;
+}
+
+void override_glGetTexImage(GLenum target, GLint level, GLenum format, GLenum type, GLvoid *pixels) {
+    CGLContextObj context;
+    GLint texture = 0, previous = 0;
+    struct surface_binding binding;
+    if (level == 0 && target == GL_TEXTURE_2D && (context = contextWithCopies()) != NULL) {
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+        GLuint copy;
+        if (usesDMABuf(context, (GLuint) texture, &binding)
+            && (copy = driverCopy(context, &binding, &previous)) != 0) {
+            host_glGetTexImage(GL_TEXTURE_2D, 0, format, type, pixels);
+            glBindTexture(GL_TEXTURE_2D, (GLuint) previous);
+            host_glDeleteTextures(1, &copy);
+            return;
+        }
+    }
+    host_glGetTexImage(target, level, format, type, pixels);
+}
+
+void override_glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type,
+                           GLvoid *pixels) {
+    CGLContextObj context;
+    GLint readFramebuffer = 0;
+    // Colour reads from a framebuffer whose read buffer is a texture that uses a DMA-BUF.
+    if (format != GL_DEPTH_COMPONENT && format != GL_STENCIL_INDEX && format != GL_DEPTH_STENCIL
+        && (context = contextWithCopies()) != NULL
+        && (glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer), readFramebuffer != 0)) {
+        GLint readBuffer = GL_NONE, objectType = GL_NONE, name = 0, level = 0;
+        glGetIntegerv(GL_READ_BUFFER, &readBuffer);
+        if (readBuffer >= GL_COLOR_ATTACHMENT0 && readBuffer <= GL_COLOR_ATTACHMENT15) {
+            host_glGetFramebufferAttachmentParameteriv(GL_READ_FRAMEBUFFER, (GLenum) readBuffer,
+                                                       GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &objectType);
+            if (objectType == GL_TEXTURE) {
+                host_glGetFramebufferAttachmentParameteriv(GL_READ_FRAMEBUFFER, (GLenum) readBuffer,
+                                                           GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &name);
+                host_glGetFramebufferAttachmentParameteriv(GL_READ_FRAMEBUFFER, (GLenum) readBuffer,
+                                                           GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL, &level);
+            }
+        }
+        struct surface_binding binding;
+        GLint previous = 0;
+        GLuint copy;
+        if (objectType == GL_TEXTURE && level == 0 && usesDMABuf(context, (GLuint) name, &binding)
+            && (copy = driverCopy(context, &binding, &previous)) != 0) {
+            // the copy is read through the context's copy framebuffer
+            if (context->copy_framebuffers[0] == 0)
+                glGenFramebuffers(2, context->copy_framebuffers);
+            host_glBindFramebuffer(GL_READ_FRAMEBUFFER, context->copy_framebuffers[0]);
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, copy, 0);
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
+            host_glReadPixels(x, y, width, height, format, type, pixels);
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+            host_glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) readFramebuffer);
+            glReadBuffer((GLenum) readBuffer);
+            glBindTexture(GL_TEXTURE_2D, (GLuint) previous);
+            host_glDeleteTextures(1, &copy);
+            return;
+        }
+    }
+    host_glReadPixels(x, y, width, height, format, type, pixels);
 }
 
 // QUIRK: glTexImage2D on level 0 of a texture specified from a surface
