@@ -199,6 +199,40 @@ static void appendBooleanOption(DBusMessageIter *dictionary, const char *key, BO
 	dbus_message_iter_close_container(dictionary, &entry);
 }
 
+#pragma mark - The remembered selection
+
+// Where the restore token of an application's remembered selection of all displays is kept: a file per bundle
+// identifier (the process name without one) under the user's Library. The portal hands out a new token with each
+// session it restores, and a token works once (xdg-desktop-portal ScreenCast, persist_mode), so the newest one
+// replaces the last.
+static NSString *restoreTokenPath(void)
+{
+	NSString *owner = [[NSBundle mainBundle] bundleIdentifier] ?: [[NSProcessInfo processInfo] processName];
+	owner = [owner stringByReplacingOccurrencesOfString: @"/" withString: @"_"];
+	NSString *directory = [NSHomeDirectory() stringByAppendingPathComponent: @"Library/Application Support/Darling/ScreenCaptureKit"];
+	return [directory stringByAppendingPathComponent: [owner stringByAppendingString: @".restore-token"]];
+}
+
+static NSString *loadRestoreToken(void)
+{
+	NSString *token = [NSString stringWithContentsOfFile: restoreTokenPath() encoding: NSUTF8StringEncoding error: NULL];
+	token = [token stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	return token.length ? token : nil;
+}
+
+static void saveRestoreToken(NSString *token)
+{
+	NSString *path = restoreTokenPath();
+	if (token.length == 0) {
+		[[NSFileManager defaultManager] removeItemAtPath: path error: NULL];
+		return;
+	}
+	[[NSFileManager defaultManager] createDirectoryAtPath: [path stringByDeletingLastPathComponent]
+	                          withIntermediateDirectories: YES attributes: @{ NSFilePosixPermissions: @0700 } error: NULL];
+	if (![token writeToFile: path atomically: YES encoding: NSUTF8StringEncoding error: NULL])
+		NSLog(@"ScreenCaptureKit: cannot keep the screen cast portal's restore token in %@", path);
+}
+
 #pragma mark - The session
 
 @implementation SCKPortalSession {
@@ -354,7 +388,7 @@ static DBusConnection *openConnection(void)
 + (instancetype) startWithSourceTypes: (uint32_t) types cursorEmbedded: (BOOL) cursor error: (NSError **) error
 {
 	SCKPortalSession *session = [[[self alloc] init] autorelease];
-	NSError *failure = [session startWithSourceTypes: types cursorEmbedded: cursor];
+	NSError *failure = [session startWithSourceTypes: types cursorEmbedded: cursor remembered: NO];
 	if (failure != nil) {
 		[session close];
 		if (error)
@@ -364,7 +398,20 @@ static DBusConnection *openConnection(void)
 	return session;
 }
 
-- (NSError *) startWithSourceTypes: (uint32_t) types cursorEmbedded: (BOOL) cursor
++ (instancetype) startRememberedDisplaysWithCursorEmbedded: (BOOL) cursor error: (NSError **) error
+{
+	SCKPortalSession *session = [[[self alloc] init] autorelease];
+	NSError *failure = [session startWithSourceTypes: SCKPortalSourceMonitor cursorEmbedded: cursor remembered: YES];
+	if (failure != nil) {
+		[session close];
+		if (error)
+			*error = failure;
+		return nil;
+	}
+	return session;
+}
+
+- (NSError *) startWithSourceTypes: (uint32_t) types cursorEmbedded: (BOOL) cursor remembered: (BOOL) remembered
 {
 	NSError *unavailable = SCKError(SCStreamErrorFailedToStart, @"The desktop's screen cast portal is not available");
 	if (![self connect])
@@ -397,11 +444,20 @@ static DBusConnection *openConnection(void)
 		dbus_message_iter_append_basic(arguments, DBUS_TYPE_OBJECT_PATH, &session);
 	};
 	uint32_t cursorMode = cursor ? CursorEmbedded : CursorHidden;
+	// persist_mode and restore_token came with version 4 of the interface
+	uint32_t version = [[self property: "version"] unsignedIntValue];
+	NSString *restoreToken = remembered ? loadRestoreToken() : nil;
 	code = [self request: "SelectSources" arguments: sessionArgument options: ^(DBusMessageIter *options) {
 		appendUInt32Option(options, "types", types);
-		appendBooleanOption(options, "multiple", NO);
+		appendBooleanOption(options, "multiple", remembered);
 		if (cursorModes & cursorMode)
 			appendUInt32Option(options, "cursor_mode", cursorMode);
+		if (remembered && version >= 4) {
+			// persist until the user revokes it: the desktop asks once, then restores the selection silently
+			appendUInt32Option(options, "persist_mode", 2);
+			if (restoreToken != nil)
+				appendStringOption(options, "restore_token", [restoreToken UTF8String]);
+		}
 	} timeout: 30 results: &results];
 	if (code != ResponseSuccess)
 		return code == ResponseCancelled ? [self declined] : unavailable;
@@ -416,6 +472,11 @@ static DBusConnection *openConnection(void)
 		return [self declined];
 	if (code != ResponseSuccess)
 		return unavailable;
+
+	if (remembered && version >= 4) {
+		NSString *token = results[@"restore_token"];
+		saveRestoreToken([token isKindOfClass: [NSString class]] ? token : nil);
+	}
 
 	NSMutableArray *streams = [NSMutableArray array];
 	for (NSArray *entry in results[@"streams"]) {

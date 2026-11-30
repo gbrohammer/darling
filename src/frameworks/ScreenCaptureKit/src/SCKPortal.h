@@ -45,6 +45,9 @@ enum {
 + (instancetype) startWithSourceTypes: (uint32_t) types
                        cursorEmbedded: (BOOL) cursor
                                 error: (NSError **) error;
+// Every display the user allows, remembered by the desktop (persist_mode 2 and a restore token kept per
+// application): the dialog comes the first time, later sessions are restored without asking.
++ (instancetype) startRememberedDisplaysWithCursorEmbedded: (BOOL) cursor error: (NSError **) error;
 @property (readonly) NSArray<SCKPortalStream *> *streams;
 // A new connection to the PipeWire remote that serves the streams (the caller closes it), or -1.
 - (int) copyPipeWireDescriptor;

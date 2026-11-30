@@ -49,6 +49,38 @@ static NSString *const SCStreamFrameInfoStreamID = @"SCStreamUpdateStreamID";
 static NSString *const SCStreamFrameInfoCaptureLatencyTime = @"SCStreamMetricCaptureLatencyTime";
 static NSString *const SCStreamFrameInfoCornerRadius = @"SCStreamUpdateFrameCornerRadius";
 
+// DARLING_SCREENCAPTUREKIT_DEBUG=1: the calls an application makes (to see what it asks for, e.g. previews).
+static void SCKTrace(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+static void SCKTrace(NSString *format, ...)
+{
+	static int on = -1;
+	if (on < 0) {
+		const char *value = getenv("DARLING_SCREENCAPTUREKIT_DEBUG");
+		on = value != NULL && *value != '0';
+	}
+	if (!on)
+		return;
+	va_list args;
+	va_start(args, format);
+	NSString *line = [[NSString alloc] initWithFormat: format arguments: args];
+	va_end(args);
+	NSLog(@"ScreenCaptureKit: call %@", line);
+	[line release];
+}
+
+
+// DARLING_SCREENCAPTUREKIT_DEBUG: a selector an application asks a class for that it lacks (a respondsToSelector: check
+// or a message to a missing method), to find API an application looks for before it takes a path.
+#define SCK_TRACE_MISSING \
+	+ (BOOL) resolveInstanceMethod: (SEL) selector { \
+		SCKTrace(@"missing -[%@ %@]", NSStringFromClass(self), NSStringFromSelector(selector)); \
+		return [super resolveInstanceMethod: selector]; \
+	} \
+	+ (BOOL) resolveClassMethod: (SEL) selector { \
+		SCKTrace(@"missing +[%@ %@]", NSStringFromClass(self), NSStringFromSelector(selector)); \
+		return [super resolveClassMethod: selector]; \
+	}
+
 static void completeLater(void (^handler)(id, NSError *), id value, NSError *error)
 {
 	if (handler == nil)
@@ -96,8 +128,14 @@ static NSDictionary *rectDictionary(CGRect rect)
 - (instancetype) initWithBundleIdentifier: (NSString *) bundleIdentifier name: (NSString *) name processID: (pid_t) pid;
 @end
 
-@implementation SCRunningApplication
-@synthesize bundleIdentifier = _bundleIdentifier, applicationName = _applicationName, processID = _processID;
+@implementation SCRunningApplication {
+	NSString *_bundleIdentifier, *_applicationName;
+	pid_t _processID;
+}
+SCK_TRACE_MISSING
+- (NSString *) bundleIdentifier { SCKTrace(@"-[SCRunningApplication bundleIdentifier] %d", _processID); return _bundleIdentifier; }
+- (NSString *) applicationName { SCKTrace(@"-[SCRunningApplication applicationName] %d", _processID); return _applicationName; }
+- (pid_t) processID { SCKTrace(@"-[SCRunningApplication processID] %d", _processID); return _processID; }
 
 - (instancetype) initWithBundleIdentifier: (NSString *) bundleIdentifier name: (NSString *) name processID: (pid_t) pid
 {
@@ -122,9 +160,22 @@ static NSDictionary *rectDictionary(CGRect rect)
                 application: (SCRunningApplication *) application onScreen: (BOOL) onScreen;
 @end
 
-@implementation SCWindow
-@synthesize windowID = _windowID, frame = _frame, title = _title, windowLayer = _windowLayer,
-	owningApplication = _owningApplication, onScreen = _onScreen, active = _active;
+@implementation SCWindow {
+	CGWindowID _windowID;
+	CGRect _frame;
+	NSString *_title;
+	NSInteger _windowLayer;
+	SCRunningApplication *_owningApplication;
+	BOOL _onScreen, _active;
+}
+SCK_TRACE_MISSING
+- (CGWindowID) windowID { SCKTrace(@"-[SCWindow windowID] %u", _windowID); return _windowID; }
+- (CGRect) frame { SCKTrace(@"-[SCWindow frame] %u", _windowID); return _frame; }
+- (NSString *) title { SCKTrace(@"-[SCWindow title] %u", _windowID); return _title; }
+- (NSInteger) windowLayer { SCKTrace(@"-[SCWindow windowLayer] %u", _windowID); return _windowLayer; }
+- (SCRunningApplication *) owningApplication { SCKTrace(@"-[SCWindow owningApplication] %u", _windowID); return _owningApplication; }
+- (BOOL) isOnScreen { SCKTrace(@"-[SCWindow isOnScreen] %u", _windowID); return _onScreen; }
+- (BOOL) isActive { SCKTrace(@"-[SCWindow isActive] %u", _windowID); return _active; }
 
 - (instancetype) initWithID: (CGWindowID) windowID frame: (CGRect) frame title: (NSString *) title layer: (NSInteger) layer
                 application: (SCRunningApplication *) application onScreen: (BOOL) onScreen
@@ -153,8 +204,16 @@ static NSDictionary *rectDictionary(CGRect rect)
 - (instancetype) initWithID: (CGDirectDisplayID) display;
 @end
 
-@implementation SCDisplay
-@synthesize displayID = _displayID, width = _width, height = _height, frame = _frame;
+@implementation SCDisplay {
+	CGDirectDisplayID _displayID;
+	NSInteger _width, _height;
+	CGRect _frame;
+}
+SCK_TRACE_MISSING
+- (CGDirectDisplayID) displayID { SCKTrace(@"-[SCDisplay displayID] %u", _displayID); return _displayID; }
+- (NSInteger) width { SCKTrace(@"-[SCDisplay width] %u", _displayID); return _width; }
+- (NSInteger) height { SCKTrace(@"-[SCDisplay height] %u", _displayID); return _height; }
+- (CGRect) frame { SCKTrace(@"-[SCDisplay frame] %u", _displayID); return _frame; }
 
 - (instancetype) initWithID: (CGDirectDisplayID) display
 {
@@ -176,7 +235,10 @@ static NSDictionary *rectDictionary(CGRect rect)
 @implementation SCShareableContent {
 	NSArray *_windows, *_displays, *_applications;
 }
-@synthesize windows = _windows, displays = _displays, applications = _applications;
+SCK_TRACE_MISSING
+- (NSArray *) windows { SCKTrace(@"-[SCShareableContent windows] %lu", (unsigned long) _windows.count); return _windows; }
+- (NSArray *) displays { SCKTrace(@"-[SCShareableContent displays] %lu", (unsigned long) _displays.count); return _displays; }
+- (NSArray *) applications { SCKTrace(@"-[SCShareableContent applications] %lu", (unsigned long) _applications.count); return _applications; }
 
 // Darling's displays, and the windows its window list knows (the X11 windows of the desktop's X server: on
 // Wayland, those of X11 applications only, which is all an application may see there).
@@ -223,6 +285,26 @@ static NSDictionary *rectDictionary(CGRect rect)
 		                                      application: application
 		                                         onScreen: [info[(id) kCGWindowIsOnscreen] boolValue]] autorelease]];
 	}
+	// A wallpaper window per display, as macOS lists one (owner com.apple.WindowManager, title "Wallpaper", the
+	// desktop layer, the display's frame) among the desktop windows. On Wayland the window list holds only Darling's
+	// own windows, so without these a display had no window under it: Microsoft Teams builds the filter of a share
+	// tray preview from a display and its on-screen windows, and asked for no preview at all.
+	if (!excludeDesktop && !currentProcess) {
+		SCRunningApplication *windowManager = [[[SCRunningApplication alloc] initWithBundleIdentifier: @"com.apple.WindowManager"
+		                                                                                         name: @"WindowManager"
+		                                                                                    processID: 0] autorelease];
+		for (SCDisplay *display in displays) {
+			// ids above any the window list hands out, one per display
+			CGWindowID wallpaperID = 0x7f000000u | (display.displayID & 0xffffffu);
+			[windows addObject: [[[SCWindow alloc] initWithID: wallpaperID
+			                                            frame: display.frame
+			                                            title: @"Wallpaper"
+			                                            layer: kCGDesktopWindowLevel
+			                                      application: windowManager
+			                                         onScreen: YES] autorelease]];
+		}
+		applications[@0] = windowManager;
+	}
 	_windows = [windows copy];
 	_applications = [[applications allValues] copy];
 	return self;
@@ -240,11 +322,13 @@ static NSDictionary *rectDictionary(CGRect rect)
 // desktop asks here when a stream starts, which is when the user decides.
 + (void) getShareableContentWithCompletionHandler: (void (^)(SCShareableContent *, NSError *)) completionHandler
 {
+	SCKTrace(@"+[SCShareableContent getShareableContentWithCompletionHandler:]");
 	[self getShareableContentExcludingDesktopWindows: NO onScreenWindowsOnly: YES completionHandler: completionHandler];
 }
 
 + (void) getCurrentProcessShareableContentWithCompletionHandler: (void (^)(SCShareableContent *, NSError *)) completionHandler
 {
+	SCKTrace(@"+[SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:]");
 	SCShareableContent *content = [[[self alloc] initExcludingDesktopWindows: NO onScreenWindowsOnly: NO
 	                                                           currentProcess: YES] autorelease];
 	completeLater((void (^)(id, NSError *)) completionHandler, content, nil);
@@ -254,6 +338,7 @@ static NSDictionary *rectDictionary(CGRect rect)
                                 onScreenWindowsOnly: (BOOL) onScreenWindowsOnly
                                   completionHandler: (void (^)(SCShareableContent *, NSError *)) completionHandler
 {
+	SCKTrace(@"+[SCShareableContent getShareableContentExcludingDesktopWindows:%d onScreenWindowsOnly:%d]", excludeDesktopWindows, onScreenWindowsOnly);
 	if (completionHandler == nil)
 		return;
 	completionHandler = [completionHandler copy];
@@ -287,11 +372,13 @@ static NSDictionary *rectDictionary(CGRect rect)
 	SCDisplay *_display;
 	SCWindow *_window;
 }
+SCK_TRACE_MISSING
 @synthesize contentRect = _contentRect, pointPixelScale = _pointPixelScale, style = _style, streamType = _streamType,
 	includeMenuBar = _includeMenuBar, portalStream = _portalStream, display = _display, window = _window;
 
 - (instancetype) initWithDisplay: (SCDisplay *) display
 {
+	SCKTrace(@"-[SCContentFilter initWithDisplay:] %u", display.displayID);
 	if (!(self = [super init]))
 		return nil;
 	_display = [display retain];
@@ -305,6 +392,7 @@ static NSDictionary *rectDictionary(CGRect rect)
 
 - (instancetype) initWithDesktopIndependentWindow: (SCWindow *) window
 {
+	SCKTrace(@"-[SCContentFilter initWithDesktopIndependentWindow:] %u \"%@\"", window.windowID, window.title);
 	if (!(self = [super init]))
 		return nil;
 	_window = [window retain];
@@ -369,6 +457,7 @@ static NSDictionary *rectDictionary(CGRect rect)
 #pragma mark - Configuration
 
 @implementation SCStreamConfiguration
+SCK_TRACE_MISSING
 @synthesize width = _width, height = _height, minimumFrameInterval = _minimumFrameInterval, pixelFormat = _pixelFormat,
 	scalesToFit = _scalesToFit, sourceRect = _sourceRect, destinationRect = _destinationRect, queueDepth = _queueDepth,
 	showsCursor = _showsCursor, capturesAudio = _capturesAudio, sampleRate = _sampleRate, channelCount = _channelCount,
@@ -452,6 +541,32 @@ static NSDictionary *rectDictionary(CGRect rect)
 }
 @end
 
+// The stream of a remembered session that shows the display: the one whose position is nearest the display's
+// origin. The desktop gives positions in its logical pixels and Darling's displays are in points, which agree to
+// a few units at a fractional scale (2259 and 2261.6 at 1.7); a stream farther than a quarter of the display away
+// is a different display. A single stream for a single display is that display.
+SCKPortalStream *SCKStreamForDisplay(NSArray<SCKPortalStream *> *streams, SCDisplay *display)
+{
+	CGRect target = display.frame;
+	SCKPortalStream *best = nil;
+	CGFloat bestDistance = CGFLOAT_MAX;
+	for (SCKPortalStream *stream in streams) {
+		if (stream.sourceType != 0 && stream.sourceType != SCKPortalSourceMonitor)
+			continue;
+		if (CGRectIsEmpty(stream.frame)) {
+			if (streams.count == 1)
+				return stream;
+			continue;
+		}
+		CGFloat distance = hypot(stream.frame.origin.x - target.origin.x, stream.frame.origin.y - target.origin.y);
+		if (distance < bestDistance) {
+			bestDistance = distance;
+			best = stream;
+		}
+	}
+	return bestDistance <= MAX(target.size.width, target.size.height) / 4 ? best : nil;
+}
+
 @implementation SCStream {
 	SCContentFilter *_filter;
 	id<SCStreamDelegate> _delegate; // not retained, as on macOS
@@ -480,10 +595,12 @@ static NSDictionary *rectDictionary(CGRect rect)
 	volatile int64_t _statDelivered, _statDropped;
 	uint64_t _statStart;
 }
+SCK_TRACE_MISSING
 
 - (instancetype) initWithFilter: (SCContentFilter *) contentFilter configuration: (SCStreamConfiguration *) streamConfig
                        delegate: (id<SCStreamDelegate>) delegate
 {
+	SCKTrace(@"-[SCStream initWithFilter:configuration:delegate:] style %ld %zux%zu", (long) contentFilter.style, streamConfig.width, streamConfig.height);
 	if (!(self = [super init]))
 		return nil;
 	_filter = [contentFilter retain];
@@ -797,6 +914,24 @@ static double machSeconds(uint64_t ticks)
 	SCKPortalSession *session = [_filter takePortalSession];
 	SCKPortalStream *portalStream = _filter.portalStream;
 	NSError *error = nil;
+	// A display the application chose (Microsoft Teams' "Screen 1" tile): the remembered selection of all displays,
+	// restored without a dialog once the user allowed it, and of it the stream of that display. Asking the desktop's
+	// dialog instead would make the user pick the screen a second time.
+	if (session == nil && _filter.style == SCShareableContentStyleDisplay && _filter.display != nil) {
+		SCKPortalSession *remembered = [SCKPortalSession startRememberedDisplaysWithCursorEmbedded: _showsCursor error: &error];
+		SCKPortalStream *match = SCKStreamForDisplay(remembered.streams, _filter.display);
+		if (match != nil) {
+			session = remembered;
+			portalStream = match;
+		} else if (remembered != nil) {
+			NSLog(@"ScreenCaptureKit: display %u is not among the screens the desktop shares (%@); asking for it",
+			      _filter.display.displayID, remembered.streams);
+			[remembered close];
+		} else if (error.code == SCStreamErrorUserDeclined) {
+			return error;
+		}
+		error = nil;
+	}
 	if (session == nil) {
 		BOOL window = _filter.style == SCShareableContentStyleWindow;
 		session = [SCKPortalSession startWithSourceTypes: window ? SCKPortalSourceWindow : SCKPortalSourceMonitor
@@ -892,6 +1027,7 @@ static double machSeconds(uint64_t ticks)
 
 - (void) startCaptureWithCompletionHandler: (void (^)(NSError *)) completionHandler
 {
+	SCKTrace(@"-[SCStream startCaptureWithCompletionHandler:]");
 	completionHandler = [completionHandler copy];
 	[self retain];
 	dispatch_async(_control, ^{
@@ -905,6 +1041,7 @@ static double machSeconds(uint64_t ticks)
 
 - (void) stopCaptureWithCompletionHandler: (void (^)(NSError *)) completionHandler
 {
+	SCKTrace(@"-[SCStream stopCaptureWithCompletionHandler:]");
 	completionHandler = [completionHandler copy];
 	[self retain];
 	dispatch_async(_control, ^{
@@ -956,6 +1093,7 @@ static double machSeconds(uint64_t ticks)
 #pragma mark - Screenshots
 
 @implementation SCScreenshotConfiguration
+SCK_TRACE_MISSING
 @synthesize width = _width, height = _height, showsCursor = _showsCursor, sourceRect = _sourceRect,
 	destinationRect = _destinationRect, ignoreShadows = _ignoreShadows, ignoreClipping = _ignoreClipping,
 	includeChildWindows = _includeChildWindows, displayIntent = _displayIntent, dynamicRange = _dynamicRange,
@@ -994,11 +1132,13 @@ static CGImageRef newImageFromPixelBuffer(CVPixelBufferRef buffer)
 }
 
 @implementation SCScreenshotManager
+SCK_TRACE_MISSING
 
 // One frame of a stream of the filter's content (the desktop's dialog asks what, unless the picker chose).
 + (void) captureImageWithFilter: (SCContentFilter *) contentFilter configuration: (SCStreamConfiguration *) config
               completionHandler: (void (^)(CGImageRef, NSError *)) completionHandler
 {
+	SCKTrace(@"+[SCScreenshotManager captureImageWithFilter:configuration:] style %ld %zux%zu", (long) contentFilter.style, config.width, config.height);
 	completionHandler = [completionHandler copy];
 	[contentFilter retain];
 	[config retain];
@@ -1007,12 +1147,11 @@ static CGImageRef newImageFromPixelBuffer(CVPixelBufferRef buffer)
 		SCKPortalSession *session = [contentFilter takePortalSession];
 		SCKPortalStream *portalStream = contentFilter.portalStream;
 		BOOL window = contentFilter.style == SCShareableContentStyleWindow;
-		if (session == nil) {
-			session = [SCKPortalSession startWithSourceTypes: window ? SCKPortalSourceWindow : SCKPortalSourceMonitor
-			                                  cursorEmbedded: config.showsCursor
-			                                           error: &error];
-			portalStream = session.streams.firstObject;
-		}
+		// Not the desktop's dialog for a screenshot: an application takes them for previews (Microsoft Teams, one per
+		// display, when its share tray opens), and a dialog each time would ask the user for every tile.
+		// TODO: screenshots from the remembered (restore token) session of all displays.
+		if (session == nil)
+			error = SCKError(SCStreamErrorUserDeclined, @"The user declined TCCs for application, window, display capture");
 		__block CGImageRef image = NULL;
 		if (session != nil) {
 			dispatch_semaphore_t got = dispatch_semaphore_create(0);
@@ -1047,12 +1186,14 @@ static CGImageRef newImageFromPixelBuffer(CVPixelBufferRef buffer)
 + (void) captureSampleBufferWithFilter: (SCContentFilter *) contentFilter configuration: (SCStreamConfiguration *) config
                      completionHandler: (void (^)(void *, NSError *)) completionHandler
 {
+	SCKTrace(@"+[SCScreenshotManager captureSampleBufferWithFilter:]");
 	completeLater((void (^)(id, NSError *)) completionHandler, nil,
 	              SCKError(SCStreamErrorInternalError, @"Sample buffer screenshots are not available"));
 }
 
 + (void) captureImageInRect: (CGRect) rect completionHandler: (void (^)(CGImageRef, NSError *)) completionHandler
 {
+	SCKTrace(@"+[SCScreenshotManager captureImageInRect:]");
 	completeLater((void (^)(id, NSError *)) completionHandler, nil,
 	              SCKError(SCStreamErrorInternalError, @"Screenshots of a rectangle are not available"));
 }
@@ -1060,6 +1201,7 @@ static CGImageRef newImageFromPixelBuffer(CVPixelBufferRef buffer)
 + (void) captureScreenshotWithFilter: (SCContentFilter *) contentFilter configuration: (SCScreenshotConfiguration *) config
                    completionHandler: (void (^)(id, NSError *)) completionHandler
 {
+	SCKTrace(@"+[SCScreenshotManager captureScreenshotWithFilter:]");
 	completeLater(completionHandler, nil, SCKError(SCStreamErrorInternalError, @"Screenshot outputs are not available"));
 }
 
@@ -1074,6 +1216,7 @@ static CGImageRef newImageFromPixelBuffer(CVPixelBufferRef buffer)
 #pragma mark - The picker
 
 @implementation SCContentSharingPickerConfiguration
+SCK_TRACE_MISSING
 @synthesize allowedPickerModes = _allowedPickerModes, excludedWindowIDs = _excludedWindowIDs,
 	excludedBundleIDs = _excludedBundleIDs, allowsChangingSelectedContent = _allowsChangingSelectedContent;
 
@@ -1113,6 +1256,7 @@ static CGImageRef newImageFromPixelBuffer(CVPixelBufferRef buffer)
 	NSMutableArray *_observers;
 	BOOL _presenting;
 }
+SCK_TRACE_MISSING
 @synthesize defaultConfiguration = _defaultConfiguration, maximumStreamCount = _maximumStreamCount, active = _active;
 
 + (SCContentSharingPicker *) sharedPicker
@@ -1173,6 +1317,7 @@ static CGImageRef newImageFromPixelBuffer(CVPixelBufferRef buffer)
 // outcome on the main queue.
 - (void) presentPickerForStream: (SCStream *) stream usingContentStyle: (SCShareableContentStyle) contentStyle
 {
+	SCKTrace(@"-[SCContentSharingPicker present...] style %ld active %d", (long) contentStyle, _active);
 	if (!_active) {
 		NSLog(@"ScreenCaptureKit: the content sharing picker is presented while it is not active");
 		return;
