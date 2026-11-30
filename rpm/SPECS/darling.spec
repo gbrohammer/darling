@@ -63,6 +63,9 @@ BuildRequires:  ffmpeg-devel pulseaudio-libs-devel openssl-devel giflib-devel
 BuildRequires:  libXrandr-devel libXi-devel libXfixes-devel libXcursor-devel libxkbfile-devel dbus-devel mesa-libGLU-devel
 # Cameras (PipeWire) and the sounds of notifications that are not shown (libcanberra)
 BuildRequires:  pipewire-devel libcanberra
+# The Wayland backends, and the session idle time (ext-idle-notify-v1) in CoreGraphics; the libraries are
+# loaded with dlopen() at run time, so only headers, wayland-scanner and the protocol XML are needed
+BuildRequires:  wayland-devel wayland-protocols-devel libxkbcommon-devel
 BuildRequires:  vulkan-headers llvm-devel libcap-devel bash vulkan-loader-devel
 BuildRequires:  ruby perl gperf unifdef python3
 
